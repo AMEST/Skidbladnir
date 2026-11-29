@@ -1,4 +1,6 @@
 ﻿using System;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization.Attributes;
 
 namespace Skidbladnir.Caching.Distributed.MongoDB
 {
@@ -15,12 +17,14 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
 
         public byte[] Value { get; set; }
 
+        [BsonRepresentation(BsonType.Array)]
         public DateTimeOffset? AbsoluteExpiration { get; set; }
 
         public TimeSpan? AbsoluteExpirationRelativeToNow { get; set; }
 
         public TimeSpan? SlidingExpiration { get; set; }
 
+        [BsonRepresentation(BsonType.Array)]
         public DateTimeOffset CreationDateTimeOffset { get; set; }
 
         public bool IsExpired()

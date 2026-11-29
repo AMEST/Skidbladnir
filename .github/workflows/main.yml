@@ -9,24 +9,26 @@ jobs:
   publish-nuget:
     runs-on: windows-latest
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 0
-    - name: action-minver
-      uses: thefringeninja/action-minver@2.0.0-preview1
-      id: version
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
       with:
-        # Optional. Specifies the default pre-release phase.
-        default-pre-release-phase: unstalable
-        # Optional. Specifies the prefix of the tags
-        tag-prefix: v
-    - name: Setup .NET Core
-      uses: actions/setup-dotnet@v1
-      with:
-        dotnet-version: '8.0.408'
+        dotnet-version: '10.0.x'
+    - name: Calculate package version
+      run: |
+        $PSNativeCommandUseErrorActionPreference = $true
+        dotnet tool install minver-cli --tool-path "$env:RUNNER_TEMP/minver" --version 8.0.0
+        $version = & "$env:RUNNER_TEMP/minver/minver.exe" --tag-prefix v --minimum-major-minor 3.0 --default-pre-release-identifiers unstalable
+        "PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
     - name: Restore and Build
-      run: dotnet build --configuration Release
+      run: dotnet build --configuration Release "-p:Version=$env:PACKAGE_VERSION"
     - name: Pack package
-      run: Get-ChildItem -Path ./src/**/*.csproj -Recurse -Force | % { dotnet pack $_.ToString() -c Release -p:PackageVersion=${{ steps.version.outputs.version }} }
+      run: |
+        $PSNativeCommandUseErrorActionPreference = $true
+        Get-ChildItem -Path ./src -Filter *.csproj -Recurse | ForEach-Object { dotnet pack $_.FullName -c Release --no-build "-p:Version=$env:PACKAGE_VERSION" }
     - name: Publish
-      run: Get-ChildItem -Path ./src/**/*.nupkg -Recurse -Force | % { dotnet nuget push $_.ToString() --skip-duplicate -s http://nuget.org/ -k ${{secrets.NUGET_PUBLISH_KEY}} }
+      run: |
+        $PSNativeCommandUseErrorActionPreference = $true
+        Get-ChildItem -Path ./src -Filter *.nupkg -Recurse | ForEach-Object { dotnet nuget push $_.FullName --skip-duplicate -s https://api.nuget.org/v3/index.json -k ${{secrets.NUGET_PUBLISH_KEY}} }
