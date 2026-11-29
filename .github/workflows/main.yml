@@ -24,6 +24,8 @@ jobs:
         "PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
     - name: Restore and Build
       run: dotnet build --configuration Release "-p:Version=$env:PACKAGE_VERSION"
+    - name: Run unit tests
+      run: dotnet test --configuration Release --no-build --filter "Category!=Integration"
     - name: Pack package
       run: |
         $PSNativeCommandUseErrorActionPreference = $true

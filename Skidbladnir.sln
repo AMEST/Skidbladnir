@@ -81,12 +81,18 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Skidbladnir.DataProtection.
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Skidbladnir.DataProtection.MongoDb.IntegrationTests", "test\Skidbladnir.DataProtection.MongoDb.IntegrationTests\Skidbladnir.DataProtection.MongoDb.IntegrationTests.csproj", "{A6805649-1D3B-4425-B874-EE9F07A4F8F6}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Skidbladnir.Caching.Distributed.MongoDB.Tests", "test\Skidbladnir.Caching.Distributed.MongoDB.Tests\Skidbladnir.Caching.Distributed.MongoDB.Tests.csproj", "{1F557997-456F-469A-B536-9E5F3B92DC21}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
 		Release|Any CPU = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{1F557997-456F-469A-B536-9E5F3B92DC21}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1F557997-456F-469A-B536-9E5F3B92DC21}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1F557997-456F-469A-B536-9E5F3B92DC21}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1F557997-456F-469A-B536-9E5F3B92DC21}.Release|Any CPU.Build.0 = Release|Any CPU
 		{15189243-A763-4AB9-9FFC-F780C80FE94D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{15189243-A763-4AB9-9FFC-F780C80FE94D}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{15189243-A763-4AB9-9FFC-F780C80FE94D}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -189,6 +195,7 @@ Global
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
+		{1F557997-456F-469A-B536-9E5F3B92DC21} = {8FE808AC-92BD-4AC1-9078-EEEE65195E01}
 		{88207500-3930-4DB8-AF3A-5C6E7C5A9B2D} = {37AF3977-2CE3-410F-BAC7-4EDC010A35E9}
 		{15189243-A763-4AB9-9FFC-F780C80FE94D} = {88207500-3930-4DB8-AF3A-5C6E7C5A9B2D}
 		{B82853F9-9F49-49B6-BF8F-FCB7C8A73914} = {88207500-3930-4DB8-AF3A-5C6E7C5A9B2D}
