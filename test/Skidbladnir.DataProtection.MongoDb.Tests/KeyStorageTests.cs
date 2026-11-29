@@ -34,12 +34,21 @@ namespace Skidbladnir.DataProtection.MongoDb.Tests
                     .SetSerializer(new StringSerializer(BsonType.ObjectId));
                 map.MapCreator(x => new V3DbXmlKey(x.Id, x.KeyId, x.Key));
             });
+
+            var services = new ServiceCollection();
+            services.AddDataProtection().PersistKeysToMongoDb("mongodb://localhost/test");
+
+            // Application startup can register more conventions before the first key operation.
+            ConventionRegistry.Register($"{nameof(KeyStorageTests)}.Late", new ConventionPack
+            {
+                new MemberNameElementNameConvention()
+            }, type => type == typeof(DbXmlKey) || type == typeof(V3DbXmlKey));
         }
 
         [Theory]
         [InlineData("example-key-id", "<key id=\"example-key-id\" />")]
         [InlineData(null, "<revocation />")]
-        public void V3CanReadNewDocumentsWithCamelCaseConvention(string keyId, string xml)
+        public void V3CanReadNewDocumentsAfterAnotherConventionIsRegistered(string keyId, string xml)
         {
             var id = ObjectId.GenerateNewId();
             var document = new DbXmlKey

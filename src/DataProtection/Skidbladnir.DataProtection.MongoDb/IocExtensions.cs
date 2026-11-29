@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 
 namespace Skidbladnir.DataProtection.MongoDb
@@ -74,6 +75,9 @@ namespace Skidbladnir.DataProtection.MongoDb
         private static IServiceCollection AddXmlRepository(IServiceCollection services,
             Func<IServiceProvider, IXmlRepository> createRepository)
         {
+            // Capture the BSON conventions at service registration, as in v3.
+            BsonClassMap.TryRegisterClassMap<DbXmlKey>();
+
             return services.AddSingleton(createRepository)
                 .AddSingleton<IConfigureOptions<KeyManagementOptions>, DataProtectionOptionsConfigurator>();
         }
