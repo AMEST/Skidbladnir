@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Conventions;
+using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.Driver;
 using Testcontainers.MongoDb;
 using Xunit;
@@ -23,6 +24,14 @@ namespace Skidbladnir.DataProtection.MongoDb.IntegrationTests
 
         static KeyStorageIntegrationTests()
         {
+            var xmlConvention = new DelegateMemberMapConvention("XML as BSON Symbol", member =>
+            {
+                if (member.MemberName == "Key")
+                    member.SetSerializer(new StringSerializer(BsonType.Symbol));
+            });
+            ConventionRegistry.Register("Key representation", new ConventionPack { xmlConvention },
+                type => type.Assembly == typeof(IocExtensions).Assembly || type == typeof(V3XmlRepository.DbXmlKey));
+
             V3XmlRepository.RegisterClassMap();
             new ServiceCollection().AddDataProtectionMongoDb($"mongodb://localhost/{DatabaseName}");
 
@@ -53,6 +62,9 @@ namespace Skidbladnir.DataProtection.MongoDb.IntegrationTests
             using (var currentReader = CreateProvider(database, url, "v3_keys", reuseClient))
             {
                 var ciphertext = GetProtector(v3Writer).Protect(plaintext);
+                var stored = await database.GetCollection<BsonDocument>("v3_keys")
+                    .Find(FilterDefinition<BsonDocument>.Empty).SingleAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(BsonType.Symbol, stored["Key"].BsonType);
                 Assert.Equal(plaintext, GetProtector(currentReader).Unprotect(ciphertext));
             }
 

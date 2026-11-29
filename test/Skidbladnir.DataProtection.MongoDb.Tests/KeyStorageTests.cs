@@ -74,7 +74,7 @@ namespace Skidbladnir.DataProtection.MongoDb.Tests
             "<revocation/>")]
         public void ReadsDocumentsWrittenWithTheV3CamelCaseConvention(string bson, string xml)
         {
-            var element = XmlRepository.ReadElement(BsonDocument.Parse(bson), "Key");
+            var element = XmlRepository.ReadElement(BsonDocument.Parse(bson), KeyField("Key"));
 
             Assert.True(XNode.DeepEquals(XElement.Parse(xml), element));
         }
@@ -86,7 +86,7 @@ namespace Skidbladnir.DataProtection.MongoDb.Tests
         {
             var document = new BsonDocument(storedFieldName, "<revocation/>");
 
-            var element = XmlRepository.ReadElement(document, keyFieldName);
+            var element = XmlRepository.ReadElement(document, KeyField(keyFieldName));
 
             Assert.Equal("revocation", element.Name.LocalName);
         }
@@ -105,7 +105,7 @@ namespace Skidbladnir.DataProtection.MongoDb.Tests
         [Fact]
         public void RejectsDocumentsWithoutXml()
         {
-            Assert.Throws<FormatException>(() => XmlRepository.ReadElement(new BsonDocument(), "key"));
+            Assert.Throws<FormatException>(() => XmlRepository.ReadElement(new BsonDocument(), KeyField("key")));
         }
 
         [Fact]
@@ -116,6 +116,9 @@ namespace Skidbladnir.DataProtection.MongoDb.Tests
 
             Assert.NotSame(GetRepository(first), GetRepository(second));
         }
+
+        private static BsonSerializationInfo KeyField(string name) =>
+            new(name, StringSerializer.Instance, typeof(string));
 
         private static ServiceProvider CreateProvider(string collectionName)
         {

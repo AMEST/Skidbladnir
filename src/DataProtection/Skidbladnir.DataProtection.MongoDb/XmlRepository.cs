@@ -4,6 +4,7 @@ using System.Linq;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 
 namespace Skidbladnir.DataProtection.MongoDb
@@ -23,15 +24,15 @@ namespace Skidbladnir.DataProtection.MongoDb
         public IReadOnlyCollection<XElement> GetAllElements()
         {
             var collection = _collection.Value;
-            var keyFieldName = new StringFieldDefinition<DbXmlKey>(DefaultKeyFieldName)
-                .Render(new RenderArgs<DbXmlKey>(collection.DocumentSerializer, collection.Settings.SerializerRegistry))
-                .FieldName;
+            var documentSerializer = (IBsonDocumentSerializer)collection.DocumentSerializer;
+            if (!documentSerializer.TryGetMemberSerializationInfo(DefaultKeyFieldName, out var keyField))
+                throw new InvalidOperationException("The MongoDB document serializer does not map DbXmlKey.Key.");
 
             // Data Protection exposes a synchronous repository and refreshes the key ring itself.
             return collection.Find(FilterDefinition<DbXmlKey>.Empty)
-                .Project(CreateKeyProjection(keyFieldName))
+                .Project(CreateKeyProjection(keyField.ElementName))
                 .ToEnumerable()
-                .Select(document => ReadElement(document, keyFieldName))
+                .Select(document => ReadElement(document, keyField))
                 .ToList();
         }
 
@@ -46,18 +47,18 @@ namespace Skidbladnir.DataProtection.MongoDb
             };
         }
 
-        internal static XElement ReadElement(BsonDocument document, string keyFieldName)
+        internal static XElement ReadElement(BsonDocument document, BsonSerializationInfo keyField)
         {
-            var xml = document.GetValue(keyFieldName, BsonNull.Value);
+            var xml = document.GetValue(keyField.ElementName, BsonNull.Value);
             if (xml.IsBsonNull)
                 xml = document.GetValue(DefaultKeyFieldName, BsonNull.Value);
             if (xml.IsBsonNull)
                 xml = document.GetValue(CamelCaseKeyFieldName, BsonNull.Value);
 
-            if (!xml.IsString)
+            if (xml.IsBsonNull)
                 throw new FormatException("The MongoDB Data Protection document is missing a key field containing XML.");
 
-            return XElement.Parse(xml.AsString, LoadOptions.PreserveWhitespace);
+            return XElement.Parse((string)keyField.DeserializeValue(xml), LoadOptions.PreserveWhitespace);
         }
 
         public void StoreElement(XElement element, string friendlyName)
