@@ -1,3 +1,5 @@
+using System;
+using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
@@ -6,6 +8,7 @@ using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Bson.Serialization.Conventions;
+using MongoDB.Driver;
 using Xunit;
 
 namespace Skidbladnir.DataProtection.MongoDb.Tests
@@ -36,6 +39,36 @@ namespace Skidbladnir.DataProtection.MongoDb.Tests
             var document = BsonSerializer.Deserialize<DbXmlKey>(legacy);
 
             Assert.Equal(legacy, document.ToBsonDocument());
+            Assert.True(XNode.DeepEquals(XElement.Parse(xml), XmlRepository.ReadElement(legacy)));
+        }
+
+        [Theory]
+        // Fixtures serialized by the v3 class map with the camel-case convention.
+        [InlineData("""{ "keyId": "old-key", "key": "<key id=\"old-key\"/>", "_id": { "$oid": "6b0c51f0b630e80fbb1d05de" } }""",
+            """<key id="old-key"/>""")]
+        [InlineData("""{ "keyId": null, "key": "<revocation/>", "_id": { "$oid": "6b0c51f0b630e80fbb1d05df" } }""",
+            "<revocation/>")]
+        public void ReadsDocumentsWrittenWithTheV3CamelCaseConvention(string bson, string xml)
+        {
+            var element = XmlRepository.ReadElement(BsonDocument.Parse(bson));
+
+            Assert.True(XNode.DeepEquals(XElement.Parse(xml), element));
+        }
+
+        [Fact]
+        public void ReadProjectionIncludesBothXmlFields()
+        {
+            var serializer = BsonSerializer.LookupSerializer<DbXmlKey>();
+            var projection = XmlRepository.KeyProjection.Render(
+                new RenderArgs<DbXmlKey>(serializer, BsonSerializer.SerializerRegistry, renderForFind: true));
+
+            Assert.Equal(new BsonDocument { { "Key", 1 }, { "key", 1 }, { "_id", 0 } }, projection.Document);
+        }
+
+        [Fact]
+        public void RejectsDocumentsWithoutXml()
+        {
+            Assert.Throws<FormatException>(() => XmlRepository.ReadElement(new BsonDocument()));
         }
 
         [Fact]

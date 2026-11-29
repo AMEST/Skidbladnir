@@ -5,6 +5,8 @@ namespace Skidbladnir.DataProtection.MongoDb
 {
     internal sealed class DbXmlKey
     {
+        internal const string KeyFieldName = "Key";
+
         [BsonId]
         public ObjectId Id { get; set; }
 
@@ -13,7 +15,7 @@ namespace Skidbladnir.DataProtection.MongoDb
         [BsonIgnoreIfDefault(false)]
         public string KeyId { get; set; }
 
-        [BsonElement("Key")]
+        [BsonElement(KeyFieldName)]
         [BsonRequired]
         public string Key { get; set; }
     }
