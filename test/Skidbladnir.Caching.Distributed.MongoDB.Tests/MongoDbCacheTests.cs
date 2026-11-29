@@ -1,35 +1,38 @@
 using System;
 using System.Globalization;
-using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using Testcontainers.MongoDb;
 using Xunit;
 
 namespace Skidbladnir.Caching.Distributed.MongoDB.Tests
 {
-    public class MongoDbCacheTests : IAsyncLifetime
+    [Trait("Category", "Integration")]
+    public class MongoDbCacheTests : IClassFixture<MongoDbFixture>, IAsyncLifetime
     {
         private readonly MongoClient _client;
         private readonly IMongoDatabase _database;
         private readonly IMongoCollection<BsonDocument> _collection;
         private readonly string _connectionString;
 
-        public MongoDbCacheTests()
+        public MongoDbCacheTests(MongoDbFixture fixture)
         {
-            var url = new MongoUrlBuilder(Environment.GetEnvironmentVariable(MongoFactAttribute.ConnectionStringVariable))
+            var url = new MongoUrlBuilder(fixture.ConnectionString)
             {
+                AuthenticationSource = "admin",
                 DatabaseName = $"skidbladnir_cache_tests_{Guid.NewGuid():N}"
             }.ToMongoUrl();
-            _connectionString = url.ToString();
+            _connectionString = url.Url;
             _client = new MongoClient(url);
             _database = _client.GetDatabase(url.DatabaseName);
             _collection = _database.GetCollection<BsonDocument>("DistributedCache");
         }
 
-        [MongoFact]
+        [Fact]
         public async Task EntriesWithoutExpirationPersistUntilRemoved()
         {
             using var services = CreateServices();
@@ -54,7 +57,7 @@ namespace Skidbladnir.Caching.Distributed.MongoDB.Tests
             Assert.True(ttl["sparse"].AsBoolean);
         }
 
-        [MongoFact]
+        [Fact]
         public async Task ReadsAndRefreshRenewSlidingExpirationWithinAbsoluteDeadline()
         {
             using var services = CreateServices();
@@ -85,7 +88,7 @@ namespace Skidbladnir.Caching.Distributed.MongoDB.Tests
             Assert.Equal(new byte[] { 1 }, entry["Value"].AsBsonBinaryData.Bytes);
         }
 
-        [MongoFact]
+        [Fact]
         public async Task ExpiredEntriesAreMissesBeforeMongoRemovesThem()
         {
             using var services = CreateServices(createExpirationIndex: false);
@@ -110,7 +113,7 @@ namespace Skidbladnir.Caching.Distributed.MongoDB.Tests
             Assert.Single(await indexes.ToListAsync(token));
         }
 
-        [MongoFact]
+        [Fact]
         public async Task LegacyRecordsKeepTheirPayloadAndRelativeDeadline()
         {
             using var services = CreateServices();
@@ -119,21 +122,155 @@ namespace Skidbladnir.Caching.Distributed.MongoDB.Tests
             var created = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
                 .AddMinutes(-1).ToOffset(TimeSpan.FromHours(5));
             var lifetime = TimeSpan.FromMinutes(15);
-            await _collection.InsertOneAsync(new BsonDocument
-            {
-                { "_id", "old" },
-                { "Value", new BsonBinaryData(new byte[] { 4, 2 }) },
-                { "AbsoluteExpiration", BsonNull.Value },
-                { "AbsoluteExpirationRelativeToNow", lifetime.ToString("c", CultureInfo.InvariantCulture) },
-                { "SlidingExpiration", BsonNull.Value },
-                { "CreationDateTimeOffset", new BsonArray { created.Ticks, (int)created.Offset.TotalMinutes } }
-            }, cancellationToken: token);
+            await _collection.InsertOneAsync(LegacyEntry("old", created, relativeLifetime: lifetime),
+                cancellationToken: token);
 
             Assert.Equal(new byte[] { 4, 2 }, await cache.GetAsync("old", token));
             var migrated = await ReadDocumentAsync("old");
             Assert.Equal(created.Add(lifetime).UtcDateTime, migrated["ExpiresAtUtc"].ToUniversalTime());
             Assert.False(migrated.Contains("AbsoluteExpirationRelativeToNow"));
             Assert.Equal(new byte[] { 4, 2 }, cache.Get("old"));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task DelayedRefreshCannotReviveAnExpiredEntry(bool legacy)
+        {
+            using var services = CreateServices(createExpirationIndex: false);
+            var cache = services.GetRequiredService<IDistributedCache>();
+            var token = TestContext.Current.CancellationToken;
+            var sliding = TimeSpan.FromMinutes(5);
+            var expiration = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+                .AddSeconds(4);
+            if (legacy)
+            {
+                await _collection.InsertOneAsync(LegacyEntry("key", expiration - sliding, sliding: sliding),
+                    cancellationToken: token);
+            }
+            else
+            {
+                await cache.SetAsync("key", [1], new DistributedCacheEntryOptions { SlidingExpiration = sliding }, token);
+                await BackdateExpirationAsync("key", expiration.UtcDateTime);
+            }
+
+            var admin = _client.GetDatabase("admin");
+            var failPoint = await admin.RunCommandAsync<BsonDocument>(new BsonDocument
+            {
+                { "configureFailPoint", "failCommand" },
+                { "mode", new BsonDocument("times", 1) },
+                { "data", new BsonDocument
+                    {
+                        { "failCommands", new BsonArray { "update" } },
+                        { "blockConnection", true },
+                        { "blockTimeMS", 6500 }
+                    }
+                }
+            }, cancellationToken: token);
+            var refresh = cache.RefreshAsync("key", token);
+            try
+            {
+                await admin.RunCommandAsync<BsonDocument>(new BsonDocument
+                {
+                    { "waitForFailPoint", "failCommand" },
+                    { "timesEntered", failPoint["count"].ToInt64() + 1 },
+                    { "maxTimeMS", 3500 }
+                }, cancellationToken: token);
+                var timeUntilExpired = expiration.UtcDateTime.AddMilliseconds(50) - DateTime.UtcNow;
+                if (timeUntilExpired > TimeSpan.Zero)
+                    await Task.Delay(timeUntilExpired, token);
+                if (!legacy)
+                    Assert.Null(await cache.GetAsync("key", token));
+                Assert.False(refresh.IsCompleted);
+
+                await refresh;
+                var entry = await ReadDocumentAsync("key");
+                if (legacy)
+                    Assert.False(entry.Contains("Version"));
+                else
+                    Assert.Equal(expiration.UtcDateTime, entry["ExpiresAtUtc"].ToUniversalTime());
+                Assert.Null(await cache.GetAsync("key", token));
+            }
+            finally
+            {
+                await admin.RunCommandAsync<BsonDocument>(new BsonDocument
+                {
+                    { "configureFailPoint", "failCommand" }, { "mode", "off" }
+                }, cancellationToken: token);
+                await refresh;
+            }
+        }
+
+        [Fact]
+        public async Task LegacyEntriesWithoutExpirationRemainExpired()
+        {
+            using var services = CreateServices(createExpirationIndex: false);
+            var cache = services.GetRequiredService<IDistributedCache>();
+            var token = TestContext.Current.CancellationToken;
+            await _collection.InsertOneAsync(LegacyEntry("old", DateTimeOffset.UtcNow.AddHours(-1)),
+                cancellationToken: token);
+
+            Assert.Null(cache.Get("old"));
+            Assert.True((await ReadDocumentAsync("old"))["ExpiresAtUtc"].ToUniversalTime() < DateTime.UtcNow);
+            Assert.Null(await cache.GetAsync("old", token));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task LegacyAbsoluteDeadlineTakesPriorityUntilFirstRead(bool relative)
+        {
+            using var services = CreateServices();
+            var cache = services.GetRequiredService<IDistributedCache>();
+            var token = TestContext.Current.CancellationToken;
+            var created = DateTimeOffset.UtcNow.AddHours(-1);
+            var lifetime = TimeSpan.FromHours(2);
+            var absoluteDeadline = created.Add(lifetime);
+            var sliding = TimeSpan.FromMinutes(5);
+            await _collection.InsertOneAsync(LegacyEntry("old", created,
+                absolute: relative ? null : absoluteDeadline,
+                relativeLifetime: relative ? lifetime : null, sliding: sliding), cancellationToken: token);
+
+            var beforeRead = DateTime.UtcNow;
+            Assert.Equal(new byte[] { 4, 2 }, await cache.GetAsync("old", token));
+            var entry = await ReadDocumentAsync("old");
+            Assert.InRange(entry["ExpiresAtUtc"].ToUniversalTime(),
+                beforeRead.Add(sliding), DateTime.UtcNow.Add(sliding).AddMilliseconds(1));
+            Assert.Equal(WriteLegacyDate(absoluteDeadline), entry["AbsoluteExpiration"]);
+        }
+
+        [Fact]
+        public async Task BackfillMakesUnreadLegacyDocumentsEligibleForTtl()
+        {
+            var token = TestContext.Current.CancellationToken;
+            var now = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            var absoluteDeadline = now.AddMinutes(10);
+            await _collection.InsertManyAsync(new[]
+            {
+                LegacyEntry("expired", now.AddHours(-1), relativeLifetime: TimeSpan.FromMinutes(10)),
+                LegacyEntry("no-expiration", now.AddHours(-1)),
+                LegacyEntry("active", now.AddHours(-1), absolute: absoluteDeadline, sliding: TimeSpan.FromMinutes(1))
+            }, cancellationToken: token);
+            using var services = CreateServices();
+            var cache = services.GetRequiredService<IDistributedCache>();
+            await cache.SetAsync("current", [1], new DistributedCacheEntryOptions(), token);
+
+            var configuration = CreateConfiguration(createExpirationIndex: true);
+            await MongoDistributedCacheMigration.BackfillLegacyExpirationAsync(configuration, token);
+            var active = await ReadDocumentAsync("active");
+            Assert.Equal(absoluteDeadline.UtcDateTime, active["ExpiresAtUtc"].ToUniversalTime());
+            Assert.False(active.Contains("Version"));
+
+            using var waitForTtl = CancellationTokenSource.CreateLinkedTokenSource(token);
+            waitForTtl.CancelAfter(TimeSpan.FromSeconds(15));
+            var expired = Builders<BsonDocument>.Filter.In("_id", new[] { "expired", "no-expiration" });
+            while (await _collection.CountDocumentsAsync(expired, cancellationToken: waitForTtl.Token) > 0)
+                await Task.Delay(100, waitForTtl.Token);
+
+            await MongoDistributedCacheMigration.BackfillLegacyExpirationAsync(configuration, token);
+            Assert.Equal(active, await ReadDocumentAsync("active"));
+            Assert.False((await ReadDocumentAsync("current")).Contains("ExpiresAtUtc"));
+            Assert.Equal(new byte[] { 4, 2 }, await cache.GetAsync("active", token));
         }
 
         public ValueTask InitializeAsync() => ValueTask.CompletedTask;
@@ -151,11 +288,32 @@ namespace Skidbladnir.Caching.Distributed.MongoDB.Tests
         }
 
         private ServiceProvider CreateServices(bool createExpirationIndex = true) => new ServiceCollection()
-            .AddMongoDistributedCache(new DistributedCacheMongoModuleConfiguration
+            .AddMongoDistributedCache(CreateConfiguration(createExpirationIndex)).BuildServiceProvider();
+
+        private DistributedCacheMongoModuleConfiguration CreateConfiguration(bool createExpirationIndex) =>
+            new DistributedCacheMongoModuleConfiguration
             {
                 ConnectionString = _connectionString,
                 CreateExpirationIndex = createExpirationIndex
-            }).BuildServiceProvider();
+            };
+
+        private static BsonDocument LegacyEntry(string key, DateTimeOffset created, DateTimeOffset? absolute = null,
+            TimeSpan? relativeLifetime = null, TimeSpan? sliding = null) => new BsonDocument
+        {
+            { "_id", key },
+            { "Value", new BsonBinaryData(new byte[] { 4, 2 }) },
+            { "AbsoluteExpiration", absolute.HasValue ? WriteLegacyDate(absolute.Value) : BsonNull.Value },
+            { "AbsoluteExpirationRelativeToNow", WriteLegacyLifetime(relativeLifetime) },
+            { "SlidingExpiration", WriteLegacyLifetime(sliding) },
+            { "CreationDateTimeOffset", WriteLegacyDate(created) }
+        };
+
+        private static BsonArray WriteLegacyDate(DateTimeOffset value) =>
+            new BsonArray { value.Ticks, (int)value.Offset.TotalMinutes };
+
+        private static BsonValue WriteLegacyLifetime(TimeSpan? lifetime) => lifetime.HasValue
+            ? new BsonString(lifetime.Value.ToString("c", CultureInfo.InvariantCulture))
+            : BsonNull.Value;
 
         private Task<BsonDocument> ReadDocumentAsync(string key) => _collection
             .Find(Builders<BsonDocument>.Filter.Eq("_id", key))
@@ -167,16 +325,16 @@ namespace Skidbladnir.Caching.Distributed.MongoDB.Tests
             cancellationToken: TestContext.Current.CancellationToken);
     }
 
-    public sealed class MongoFactAttribute : FactAttribute
+    public sealed class MongoDbFixture : IAsyncLifetime
     {
-        public const string ConnectionStringVariable = "SKIDBLADNIR_TEST_MONGODB";
+        private readonly MongoDbContainer _container = new MongoDbBuilder("mongo:7.0.16")
+            .WithCommand("--setParameter", "enableTestCommands=1", "--setParameter", "ttlMonitorSleepSecs=1")
+            .Build();
 
-        public MongoFactAttribute(
-            [CallerFilePath] string sourceFilePath = null,
-            [CallerLineNumber] int sourceLineNumber = 0) : base(sourceFilePath, sourceLineNumber)
-        {
-            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ConnectionStringVariable)))
-                Skip = $"Set {ConnectionStringVariable} to run MongoDB integration tests.";
-        }
+        public string ConnectionString => _container.GetConnectionString();
+
+        public async ValueTask InitializeAsync() => await _container.StartAsync(TestContext.Current.CancellationToken);
+
+        public ValueTask DisposeAsync() => _container.DisposeAsync();
     }
 }

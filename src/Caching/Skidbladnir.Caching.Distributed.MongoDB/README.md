@@ -74,10 +74,24 @@ and set `CreateExpirationIndex = false`. The cache filters expired records durin
 while MongoDB removes them in the background.
 
 Upgrade all instances sharing the collection together because earlier versions cannot read
-the new document format. Existing records with expiration options are converted on first access.
-Legacy records that are never accessed lack the TTL field and can be cleared separately if needed.
+the new document format. The first access checks each old entry using its original expiration
+rules. An active entry then uses the new sliding expiration rules, with the original absolute
+deadline as its limit. Old entries written without expiration options remain expired.
+
+After stopping all instances that write the old format, run this backfill once for each cache
+database so that MongoDB can also expire legacy records that are never read.
+
+```csharp
+await MongoDistributedCacheMigration.BackfillLegacyExpirationAsync(
+    new DistributedCacheMongoModuleConfiguration { ConnectionString = connectionString });
+```
+
+The backfill adds deadlines in batches and can be retried. It preserves the original
+expiration rules until each entry is read and leaves new entries alone. Set
+`CreateExpirationIndex = false` in the configuration if the TTL index is managed externally.
 
 ### Integration tests
 
-Set `SKIDBLADNIR_TEST_MONGODB` to a connection string for a test MongoDB instance and
-run `dotnet test Skidbladnir.sln`. The tests create and drop their own databases.
+With Docker running, use `dotnet test Skidbladnir.sln` to run the integration tests locally.
+Testcontainers starts a shared MongoDB container, and each test uses its own database.
+CI excludes tests labeled `Category=Integration` with `--filter "Category!=Integration"`.

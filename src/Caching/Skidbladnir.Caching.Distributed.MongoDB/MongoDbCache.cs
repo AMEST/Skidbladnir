@@ -2,6 +2,7 @@
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Caching.Distributed;
+using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace Skidbladnir.Caching.Distributed.MongoDB
@@ -9,8 +10,6 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
     internal sealed class MongoDbCache : IDistributedCache
     {
         private static readonly FilterDefinitionBuilder<CacheEntry> Filters = Builders<CacheEntry>.Filter;
-        private static readonly ProjectionDefinition<CacheEntry, CacheEntry> Metadata =
-            Builders<CacheEntry>.Projection.Exclude(entry => entry.Value);
         private static readonly ReplaceOptions Upsert = new ReplaceOptions { IsUpsert = true };
 
         private readonly MongoDbContext _dbContext;
@@ -68,7 +67,7 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
 
             var (isExpired, update) = entry.Access(DateTime.UtcNow);
             if (update != null)
-                collection.UpdateOne(ByVersion(entry), update);
+                collection.UpdateOne(ForUpdate(entry, isExpired), update);
 
             return isExpired ? null : entry.Value;
         }
@@ -84,7 +83,7 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
 
             var (isExpired, update) = entry.Access(DateTime.UtcNow);
             if (update != null)
-                await collection.UpdateOneAsync(ByVersion(entry), update, cancellationToken: token)
+                await collection.UpdateOneAsync(ForUpdate(entry, isExpired), update, cancellationToken: token)
                     .ConfigureAwait(false);
 
             return isExpired ? null : entry.Value;
@@ -96,13 +95,22 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
             var filter = ByKey(key) & (Filters.Eq(entry => entry.ExpiresAtUtc, null) |
                                        Filters.Gt(entry => entry.ExpiresAtUtc, DateTime.UtcNow));
             var find = collection.Find(filter);
-            return includeValue ? find : find.Project(Metadata);
+            return includeValue ? find : find.Project(CacheEntry.Metadata);
         }
 
         private static FilterDefinition<CacheEntry> ByKey(string key) => Filters.Eq(entry => entry.Id, key);
 
-        // A refresh can only modify the version read by this operation.
-        private static FilterDefinition<CacheEntry> ByVersion(CacheEntry entry) =>
-            ByKey(entry.Id) & Filters.Eq(current => current.Version, entry.Version);
+        private static FilterDefinition<CacheEntry> ForUpdate(CacheEntry entry, bool isExpired)
+        {
+            var filter = ByKey(entry.Id) & Filters.Eq(current => current.Version, entry.Version);
+            if (isExpired)
+                return filter;
+
+            // Expiration can pass between the read and the update while the document still exists.
+            BsonValue expiration = entry.Version.HasValue
+                ? new BsonString("$" + nameof(CacheEntry.ExpiresAtUtc))
+                : new BsonDateTime(entry.GetLegacyExpiration());
+            return filter & new BsonDocument("$expr", new BsonDocument("$gt", new BsonArray { expiration, "$$NOW" }));
+        }
     }
 }

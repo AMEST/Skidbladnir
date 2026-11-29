@@ -10,6 +10,8 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
     internal sealed class CacheEntry
     {
         private static readonly UpdateDefinitionBuilder<CacheEntry> Updates = Builders<CacheEntry>.Update;
+        public static readonly ProjectionDefinition<CacheEntry, CacheEntry> Metadata =
+            Builders<CacheEntry>.Projection.Exclude(entry => entry.Value);
 
         [BsonId]
         [BsonRequired]
@@ -60,8 +62,8 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
 
         public (bool IsExpired, UpdateDefinition<CacheEntry> Update) Access(DateTime now)
         {
-            if (!Version.HasValue && CreationDateTimeOffset is { } created)
-                return AccessLegacy(now, created.UtcDateTime);
+            if (!Version.HasValue && CreationDateTimeOffset.HasValue)
+                return AccessLegacy(now);
 
             if (ExpiresAtUtc <= now)
                 return (true, null);
@@ -75,14 +77,19 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
                 : (false, null);
         }
 
-        private (bool IsExpired, UpdateDefinition<CacheEntry> Update) AccessLegacy(DateTime now, DateTime created)
+        public DateTime GetLegacyExpiration()
         {
-            var absoluteExpiration = AbsoluteExpiration?.UtcDateTime ??
-                                     AddLifetime(created, AbsoluteExpirationRelativeToNow);
-            var expiration = GetExpiration(created, absoluteExpiration, SlidingExpiration);
-            if (!expiration.HasValue)
-                return (false, null);
+            // In v3 the sliding window only applies when neither absolute option is set.
+            var expiration = GetLegacyAbsoluteExpiration() ??
+                             AddLifetime(CreationDateTimeOffset.Value.UtcDateTime, SlidingExpiration) ??
+                             DateTime.UnixEpoch;
+            return RoundUpToMillisecond(expiration);
+        }
 
+        private (bool IsExpired, UpdateDefinition<CacheEntry> Update) AccessLegacy(DateTime now)
+        {
+            var absoluteExpiration = GetLegacyAbsoluteExpiration();
+            var expiration = GetLegacyExpiration();
             var isExpired = expiration <= now;
             var nextExpiration = isExpired ? expiration : GetExpiration(now, absoluteExpiration, SlidingExpiration);
             return (isExpired, Updates
@@ -93,16 +100,20 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
                 .Unset(entry => entry.CreationDateTimeOffset));
         }
 
+        private DateTime? GetLegacyAbsoluteExpiration() => AbsoluteExpiration?.UtcDateTime ??
+            AddLifetime(CreationDateTimeOffset.Value.UtcDateTime, AbsoluteExpirationRelativeToNow);
+
         private static DateTime? GetExpiration(DateTime now, DateTime? absoluteExpiration, TimeSpan? sliding)
         {
             var expiration = AddLifetime(now, sliding);
             if (absoluteExpiration.HasValue && (!expiration.HasValue || absoluteExpiration < expiration))
                 expiration = absoluteExpiration;
-            if (!expiration.HasValue)
-                return null;
+            return expiration.HasValue ? RoundUpToMillisecond(expiration.Value) : null;
+        }
 
-            // BSON dates have millisecond precision. Round up to keep positive sub-millisecond lifetimes usable.
-            var date = expiration.Value;
+        // BSON dates have millisecond precision. Round up to keep positive sub-millisecond lifetimes usable.
+        private static DateTime RoundUpToMillisecond(DateTime date)
+        {
             var remainder = date.Ticks % TimeSpan.TicksPerMillisecond;
             var extraTicks = remainder == 0 ? 0 : TimeSpan.TicksPerMillisecond - remainder;
             return date.AddTicks(Math.Min(extraTicks, DateTime.MaxValue.Ticks - date.Ticks));
