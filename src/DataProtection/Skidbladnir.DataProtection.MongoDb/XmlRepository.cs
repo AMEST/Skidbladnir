@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection.Repositories;
@@ -6,28 +7,32 @@ using MongoDB.Driver;
 
 namespace Skidbladnir.DataProtection.MongoDb
 {
-    internal class XmlRepository : IXmlRepository
+    internal sealed class XmlRepository : IXmlRepository
     {
-        private readonly MongoDbContext _context;
+        private readonly Lazy<IMongoCollection<DbXmlKey>> _collection;
 
-        public XmlRepository(MongoDbContext context)
+        public XmlRepository(Func<IMongoCollection<DbXmlKey>> getCollection)
         {
-            _context = context;
+            _collection = new Lazy<IMongoCollection<DbXmlKey>>(getCollection);
         }
-
-        internal IMongoCollection<DbXmlKey> Collection => _context.GetCollection();
 
         public IReadOnlyCollection<XElement> GetAllElements()
         {
-            return Collection.AsQueryable()
-                    .ToList()
-                    .Select(x => x.ToKeyXmlElement())
-                    .ToList();
+            // Data Protection exposes a synchronous repository and refreshes the key ring itself.
+            return _collection.Value.Find(FilterDefinition<DbXmlKey>.Empty)
+                .Project(key => key.Key)
+                .ToEnumerable()
+                .Select(xml => XElement.Parse(xml, LoadOptions.PreserveWhitespace))
+                .ToList();
         }
 
         public void StoreElement(XElement element, string friendlyName)
         {
-            Collection.InsertOne(element.ToNewDbXmlKey());
+            _collection.Value.InsertOne(new DbXmlKey
+            {
+                KeyId = element.Attribute("id")?.Value,
+                Key = element.ToString(SaveOptions.DisableFormatting)
+            });
         }
     }
 }

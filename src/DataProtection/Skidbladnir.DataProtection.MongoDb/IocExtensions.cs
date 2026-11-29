@@ -1,40 +1,49 @@
-﻿using Microsoft.AspNetCore.DataProtection;
+﻿using System;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 
 namespace Skidbladnir.DataProtection.MongoDb
 {
     public static class IocExtensions
     {
         /// <summary>
-        /// Connecting the data protection module with using BaseMongoDbContext
+        /// Persists Data Protection keys in the database named in the MongoDB connection string.
         /// </summary>
         public static IDataProtectionBuilder PersistKeysToMongoDb(this IDataProtectionBuilder builder,
             string connectionString, string collectionName = null)
         {
-            
             builder.Services.AddDataProtectionMongoDb(connectionString, collectionName);
             return builder;
         }
 
         /// <summary>
-        /// Connecting the data protection module with using BaseMongoDbContext
+        /// Persists Data Protection keys in the configured MongoDB database and collection.
         /// </summary>
         public static IDataProtectionBuilder PersistKeysToMongoDb(this IDataProtectionBuilder builder,
             DataProtectionMongoModuleConfiguration configuration)
         {
-
             builder.Services.AddDataProtectionMongoDb(configuration);
+            return builder;
+        }
+
+        /// <summary>
+        /// Persists Data Protection keys using an existing MongoDB database. The caller owns its client.
+        /// </summary>
+        public static IDataProtectionBuilder PersistKeysToMongoDb(this IDataProtectionBuilder builder,
+            IMongoDatabase database, string collectionName = null)
+        {
+            builder.Services.AddDataProtectionMongoDb(database, collectionName);
             return builder;
         }
 
         public static IServiceCollection AddDataProtectionMongoDb(this IServiceCollection services,
             string connectionString, string collectionName = null)
         {
-            var configuration = new DataProtectionMongoModuleConfiguration{ConnectionString = connectionString};
+            var configuration = new DataProtectionMongoModuleConfiguration { ConnectionString = connectionString };
             if (!string.IsNullOrWhiteSpace(collectionName))
                 configuration.CollectionName = collectionName;
             return services.AddDataProtectionMongoDb(configuration);
@@ -43,10 +52,29 @@ namespace Skidbladnir.DataProtection.MongoDb
         public static IServiceCollection AddDataProtectionMongoDb(this IServiceCollection services,
             DataProtectionMongoModuleConfiguration configuration)
         {
-            BsonClassMap.RegisterClassMap(new DbXmlKeyMap());
-            return services.AddSingleton(configuration)
-                .AddSingleton<MongoDbContext>()
-                .AddSingleton<IXmlRepository, XmlRepository>()
+            services.AddSingleton(configuration)
+                .AddSingleton<MongoDbContext>();
+            return AddXmlRepository(services,
+                provider => new XmlRepository(() => provider.GetRequiredService<MongoDbContext>().Collection));
+        }
+
+        /// <summary>
+        /// Configures Data Protection storage using an existing MongoDB database. The caller owns its client.
+        /// </summary>
+        public static IServiceCollection AddDataProtectionMongoDb(this IServiceCollection services,
+            IMongoDatabase database, string collectionName = null)
+        {
+            ArgumentNullException.ThrowIfNull(database);
+            var name = string.IsNullOrWhiteSpace(collectionName)
+                ? DataProtectionMongoModuleConfiguration.DefaultCollectionName
+                : collectionName;
+            return AddXmlRepository(services, _ => new XmlRepository(() => database.GetCollection<DbXmlKey>(name)));
+        }
+
+        private static IServiceCollection AddXmlRepository(IServiceCollection services,
+            Func<IServiceProvider, IXmlRepository> createRepository)
+        {
+            return services.AddSingleton(createRepository)
                 .AddSingleton<IConfigureOptions<KeyManagementOptions>, DataProtectionOptionsConfigurator>();
         }
     }

@@ -46,3 +46,14 @@ public void ConfigureServices(this IServiceCollection services)
     services.AddDataProtectionMongoDb("ConnectionString");
 }
 ```
+
+If the application already has an `IMongoDatabase`, pass it to the provider to reuse its client:
+
+```csharp
+services.AddDataProtection()
+    .PersistKeysToMongoDb(database, "data_protection_keys");
+```
+
+The application owns the supplied client. When you pass a connection string, the service provider owns the client and creates it on the first key read or write.
+
+The default collection is `dataProtection`. Existing key and revocation documents retain the same BSON layout (`_id` as ObjectId, `KeyId`, and `Key`) and need no migration.

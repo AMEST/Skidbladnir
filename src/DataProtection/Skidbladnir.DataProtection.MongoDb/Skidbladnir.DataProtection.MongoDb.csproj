@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Authors>Klabukov Erik</Authors>
-    <Description>Data Protection Implementation with usign Skidbladnir.Repository.MongoDB</Description>
+    <Description>ASP.NET Core Data Protection key persistence in MongoDB</Description>
     <PackageTags>DataProtection; aspnet core; mongodb</PackageTags>
     <RepositoryUrl>https://github.com/AMEST/Skidbladnir</RepositoryUrl>
   </PropertyGroup>
@@ -11,6 +11,10 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.DataProtection" Version="10.0.15" />
     <PackageReference Include="MongoDB.Driver" Version="3.14.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Skidbladnir.DataProtection.MongoDb.Tests" />
   </ItemGroup>
 
   <ItemGroup>
