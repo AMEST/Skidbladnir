@@ -75,6 +75,8 @@ namespace Skidbladnir.DataProtection.MongoDb
         private static IServiceCollection AddXmlRepository(IServiceCollection services,
             Func<IServiceProvider, IXmlRepository> createRepository)
         {
+            services.AddDataProtection();
+
             // Capture the BSON conventions at service registration, as in v3.
             BsonClassMap.TryRegisterClassMap<DbXmlKey>();
 

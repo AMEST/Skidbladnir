@@ -1,8 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Skidbladnir.Messaging.Abstractions;
 
 namespace Skidbladnir.Messaging.Redis
@@ -11,11 +11,10 @@ namespace Skidbladnir.Messaging.Redis
     {
         public static IMessageConsumerBuilder AddRedisBus(this IServiceCollection services, RedisBusModuleConfiguration configuration)
         {
-            var module = new RedisBusModule();
-            module.Configure(services);
             services.AddSingleton(configuration);
-            var builder = new RedisMessageConsumerBuilder(services);
-            return builder;
+            services.AddRedisBusServices();
+            services.AddHostedService(provider => provider.GetRequiredService<RedisBusHostedService>());
+            return services.ConfigureConsumers();
         }
 
         public static IMessageConsumerBuilder ConfigureConsumers(this IServiceCollection services)
@@ -25,14 +24,20 @@ namespace Skidbladnir.Messaging.Redis
 
         public static Task StartRedisBus(this IServiceProvider provider)
         {
-            var busService = provider.GetService<RedisBusModule>();
-            return busService.StartAsync(provider, CancellationToken.None);
+            return provider.GetRequiredService<RedisBusHostedService>().StartAsync(CancellationToken.None);
         }
 
         public static Task StopRedisBus(this IServiceProvider provider)
         {
-            var busService = provider.GetService<RedisBusModule>();
-            return busService.StopAsync(CancellationToken.None);
+            return provider.GetRequiredService<RedisBusHostedService>().StopAsync(CancellationToken.None);
+        }
+
+        internal static void AddRedisBusServices(this IServiceCollection services)
+        {
+            services.AddLogging();
+            services.TryAddSingleton<RedisBus>();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IMessageSender, RedisMessageSender>());
+            services.TryAddSingleton<RedisBusHostedService>();
         }
     }
 }

@@ -61,7 +61,7 @@ Bus configuration in appsettings.json
 }
 ```
 
-Next, there are two ways to connect the bus to the project: Through a modular system or directly
+Register the bus directly in a .NET host or through Skidbladnir.Modules.
 
 #### Via modular system
 
@@ -87,8 +87,19 @@ Inside `StartupModule.cs` add depended module `RedisBusModule` and register cons
     }
 ```
 
-#### Directly
-....
+#### Direct registration
+
+```csharp
+var builder = Host.CreateApplicationBuilder(args);
+var redis = builder.Configuration.GetSection("RedisBus").Get<RedisBusModuleConfiguration>();
+
+builder.Services.AddRedisBus(redis)
+    .AddConsumer<SampleConsumer>();
+
+await builder.Build().RunAsync();
+```
+
+The host starts the Redis subscriptions and command processing automatically. When using an `IServiceProvider` without a host, call `await provider.StartRedisBus()` after building it and `await provider.StopRedisBus()` before disposing it.
 
 
 #### Publish event

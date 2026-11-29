@@ -117,6 +117,17 @@ namespace Skidbladnir.DataProtection.MongoDb.Tests
             Assert.NotSame(GetRepository(first), GetRepository(second));
         }
 
+        [Fact]
+        public void DirectRegistrationEnablesDataProtectionWithMongoKeyStorage()
+        {
+            var services = new ServiceCollection();
+            services.AddDataProtectionMongoDb("mongodb://localhost/test");
+            using var provider = services.BuildServiceProvider();
+
+            Assert.NotNull(provider.GetRequiredService<IDataProtectionProvider>());
+            GetRepository(provider);
+        }
+
         private static BsonSerializationInfo KeyField(string name) =>
             new(name, StringSerializer.Instance, typeof(string));
 
