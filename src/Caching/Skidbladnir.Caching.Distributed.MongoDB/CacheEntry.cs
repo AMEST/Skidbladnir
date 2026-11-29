@@ -43,10 +43,6 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
 
         public static CacheEntry Create(string key, byte[] value, DistributedCacheEntryOptions options, DateTime now)
         {
-            ArgumentNullException.ThrowIfNull(key);
-            ArgumentNullException.ThrowIfNull(value);
-            ArgumentNullException.ThrowIfNull(options);
-
             var absoluteExpiration = options.AbsoluteExpiration?.UtcDateTime ??
                                      AddLifetime(now, options.AbsoluteExpirationRelativeToNow);
             return new CacheEntry

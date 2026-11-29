@@ -9,6 +9,9 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
 {
     internal sealed class MongoDbCache : IDistributedCache
     {
+        // Re-read once if the entry changes or expires before its update.
+        private const int AccessAttempts = 2;
+
         private static readonly FilterDefinitionBuilder<CacheEntry> Filters = Builders<CacheEntry>.Filter;
         private static readonly ReplaceOptions Upsert = new ReplaceOptions { IsUpsert = true };
 
@@ -31,16 +34,19 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
 
         public void Set(string key, byte[] value, DistributedCacheEntryOptions options)
         {
+            ValidateSetArguments(key, value, options);
+            var collection = _dbContext.GetCollection();
             var entry = CacheEntry.Create(key, value, options, DateTime.UtcNow);
-            _dbContext.GetCollection().ReplaceOne(ByKey(key), entry, Upsert);
+            collection.ReplaceOne(ByKey(key), entry, Upsert);
         }
 
         public async Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options,
             CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
-            var entry = CacheEntry.Create(key, value, options, DateTime.UtcNow);
+            ValidateSetArguments(key, value, options);
             var collection = await _dbContext.GetCollectionAsync(token).ConfigureAwait(false);
+            var entry = CacheEntry.Create(key, value, options, DateTime.UtcNow);
             await collection.ReplaceOneAsync(ByKey(key), entry, Upsert, token).ConfigureAwait(false);
         }
 
@@ -61,33 +67,68 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
         {
             ArgumentNullException.ThrowIfNull(key);
             var collection = _dbContext.GetCollection();
-            var entry = FindActiveEntry(collection, key, includeValue).FirstOrDefault();
-            if (entry == null)
-                return null;
+            for (var attempt = 0; attempt < AccessAttempts; attempt++)
+            {
+                var entry = FindActiveEntry(collection, key, includeValue).FirstOrDefault();
+                if (entry == null)
+                    return null;
 
-            var (isExpired, update) = entry.Access(DateTime.UtcNow);
-            if (update != null)
-                collection.UpdateOne(ForUpdate(entry, isExpired), update);
+                var (isExpired, update) = entry.Access(DateTime.UtcNow);
+                if (update == null)
+                    return isExpired ? null : entry.Value;
 
-            return isExpired ? null : entry.Value;
+                var checkMatch = includeValue && !isExpired;
+                var result = GetUpdateCollection(collection, checkMatch).UpdateOne(ForUpdate(entry, isExpired), update);
+                if (!checkMatch)
+                    return null;
+                if (result.MatchedCount > 0)
+                    return entry.Value;
+            }
+
+            return null;
         }
 
         private async Task<byte[]> AccessAsync(string key, bool includeValue, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(key);
             var collection = await _dbContext.GetCollectionAsync(token).ConfigureAwait(false);
-            var entry = await FindActiveEntry(collection, key, includeValue).FirstOrDefaultAsync(token)
-                .ConfigureAwait(false);
-            if (entry == null)
-                return null;
-
-            var (isExpired, update) = entry.Access(DateTime.UtcNow);
-            if (update != null)
-                await collection.UpdateOneAsync(ForUpdate(entry, isExpired), update, cancellationToken: token)
+            for (var attempt = 0; attempt < AccessAttempts; attempt++)
+            {
+                var entry = await FindActiveEntry(collection, key, includeValue).FirstOrDefaultAsync(token)
                     .ConfigureAwait(false);
+                if (entry == null)
+                    return null;
 
-            return isExpired ? null : entry.Value;
+                var (isExpired, update) = entry.Access(DateTime.UtcNow);
+                if (update == null)
+                    return isExpired ? null : entry.Value;
+
+                var checkMatch = includeValue && !isExpired;
+                var result = await GetUpdateCollection(collection, checkMatch)
+                    .UpdateOneAsync(ForUpdate(entry, isExpired), update, cancellationToken: token)
+                    .ConfigureAwait(false);
+                if (!checkMatch)
+                    return null;
+                if (result.MatchedCount > 0)
+                    return entry.Value;
+            }
+
+            return null;
         }
+
+        private static void ValidateSetArguments(string key, byte[] value, DistributedCacheEntryOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(key);
+            ArgumentNullException.ThrowIfNull(value);
+            ArgumentNullException.ThrowIfNull(options);
+        }
+
+        // Get needs the match count even when other writes use w=0.
+        private static IMongoCollection<CacheEntry> GetUpdateCollection(
+            IMongoCollection<CacheEntry> collection, bool checkMatch) =>
+            checkMatch && !collection.Settings.WriteConcern.IsAcknowledged
+                ? collection.WithWriteConcern(WriteConcern.W1)
+                : collection;
 
         private static IFindFluent<CacheEntry, CacheEntry> FindActiveEntry(
             IMongoCollection<CacheEntry> collection, string key, bool includeValue)

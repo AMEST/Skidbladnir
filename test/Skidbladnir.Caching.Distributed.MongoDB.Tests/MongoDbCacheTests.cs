@@ -88,6 +88,104 @@ namespace Skidbladnir.Caching.Distributed.MongoDB.Tests
             Assert.Equal(new byte[] { 1 }, entry["Value"].AsBsonBinaryData.Bytes);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task FirstSetStartsRelativeExpirationAfterIndexCreation(bool useAsync)
+        {
+            using var services = CreateServices();
+            var cache = services.GetRequiredService<IDistributedCache>();
+            var token = TestContext.Current.CancellationToken;
+            var lifetime = TimeSpan.FromSeconds(30);
+            var options = new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = lifetime };
+            var failPoint = await DelayNextCommandAsync("createIndexes", 2000);
+            var set = useAsync ? cache.SetAsync("key", [1], options, token) :
+                Task.Run(() => cache.Set("key", [1], options), token);
+            try
+            {
+                await WaitForDelayedCommandAsync(failPoint);
+                var duringIndexCreation = DateTime.UtcNow;
+                Assert.False(set.IsCompleted);
+
+                await set;
+                var entry = await ReadDocumentAsync("key");
+                Assert.InRange(entry["ExpiresAtUtc"].ToUniversalTime(), duringIndexCreation.Add(lifetime),
+                    DateTime.UtcNow.Add(lifetime).AddMilliseconds(1));
+            }
+            finally
+            {
+                await ClearCommandDelayAsync();
+                await set;
+            }
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public async Task GetRechecksKeyWhenRenewalDoesNotMatch(bool useAsync, bool replace)
+        {
+            using var services = CreateServices(createExpirationIndex: false);
+            var cache = services.GetRequiredService<IDistributedCache>();
+            var token = TestContext.Current.CancellationToken;
+            await cache.SetAsync("key", [1], new DistributedCacheEntryOptions
+            {
+                SlidingExpiration = TimeSpan.FromMinutes(5)
+            }, token);
+            await BackdateExpirationAsync("key", DateTime.UtcNow.AddMinutes(1));
+
+            var failPoint = await DelayNextCommandAsync("update", 2500);
+            var get = useAsync ? cache.GetAsync("key", token) : Task.Run(() => cache.Get("key"), token);
+            try
+            {
+                await WaitForDelayedCommandAsync(failPoint);
+                var expired = new BsonDateTime(DateTime.UtcNow.AddMinutes(-1));
+                if (replace)
+                    await cache.SetAsync("key", [2], new DistributedCacheEntryOptions(), token);
+                else
+                    await BackdateExpirationAsync("key", expired.ToUniversalTime());
+                Assert.False(get.IsCompleted);
+
+                var value = await get;
+                if (replace)
+                    Assert.Equal(new byte[] { 2 }, value);
+                else
+                {
+                    Assert.Null(value);
+                    Assert.Equal(expired, (await ReadDocumentAsync("key"))["ExpiresAtUtc"]);
+                }
+            }
+            finally
+            {
+                await ClearCommandDelayAsync();
+                await get;
+            }
+        }
+
+        [Fact]
+        public async Task GetConfirmsRenewalWithUnacknowledgedWriteConcern()
+        {
+            using var services = CreateServices(createExpirationIndex: false);
+            var cache = services.GetRequiredService<IDistributedCache>();
+            var token = TestContext.Current.CancellationToken;
+            await cache.SetAsync("key", [1], new DistributedCacheEntryOptions
+            {
+                SlidingExpiration = TimeSpan.FromMinutes(5)
+            }, token);
+            var earlierExpiration = DateTime.UtcNow.AddMinutes(1);
+            await BackdateExpirationAsync("key", earlierExpiration);
+
+            var configuration = CreateConfiguration(createExpirationIndex: false);
+            configuration.ConnectionString = new MongoUrlBuilder(_connectionString) { W = 0 }.ToMongoUrl().Url;
+            using var unacknowledgedServices = new ServiceCollection().AddMongoDistributedCache(configuration)
+                .BuildServiceProvider();
+            var reader = unacknowledgedServices.GetRequiredService<IDistributedCache>();
+
+            Assert.Equal(new byte[] { 1 }, await reader.GetAsync("key", token));
+            Assert.True((await ReadDocumentAsync("key"))["ExpiresAtUtc"].ToUniversalTime() > earlierExpiration);
+        }
+
         [Fact]
         public async Task ExpiredEntriesAreMissesBeforeMongoRemovesThem()
         {
@@ -154,28 +252,11 @@ namespace Skidbladnir.Caching.Distributed.MongoDB.Tests
                 await BackdateExpirationAsync("key", expiration.UtcDateTime);
             }
 
-            var admin = _client.GetDatabase("admin");
-            var failPoint = await admin.RunCommandAsync<BsonDocument>(new BsonDocument
-            {
-                { "configureFailPoint", "failCommand" },
-                { "mode", new BsonDocument("times", 1) },
-                { "data", new BsonDocument
-                    {
-                        { "failCommands", new BsonArray { "update" } },
-                        { "blockConnection", true },
-                        { "blockTimeMS", 6500 }
-                    }
-                }
-            }, cancellationToken: token);
+            var failPoint = await DelayNextCommandAsync("update", 6500);
             var refresh = cache.RefreshAsync("key", token);
             try
             {
-                await admin.RunCommandAsync<BsonDocument>(new BsonDocument
-                {
-                    { "waitForFailPoint", "failCommand" },
-                    { "timesEntered", failPoint["count"].ToInt64() + 1 },
-                    { "maxTimeMS", 3500 }
-                }, cancellationToken: token);
+                await WaitForDelayedCommandAsync(failPoint);
                 var timeUntilExpired = expiration.UtcDateTime.AddMilliseconds(50) - DateTime.UtcNow;
                 if (timeUntilExpired > TimeSpan.Zero)
                     await Task.Delay(timeUntilExpired, token);
@@ -193,10 +274,7 @@ namespace Skidbladnir.Caching.Distributed.MongoDB.Tests
             }
             finally
             {
-                await admin.RunCommandAsync<BsonDocument>(new BsonDocument
-                {
-                    { "configureFailPoint", "failCommand" }, { "mode", "off" }
-                }, cancellationToken: token);
+                await ClearCommandDelayAsync();
                 await refresh;
             }
         }
@@ -323,6 +401,31 @@ namespace Skidbladnir.Caching.Distributed.MongoDB.Tests
             Builders<BsonDocument>.Filter.Eq("_id", key),
             Builders<BsonDocument>.Update.Set("ExpiresAtUtc", expiration),
             cancellationToken: TestContext.Current.CancellationToken);
+
+        private Task<BsonDocument> DelayNextCommandAsync(string command, int blockTimeMs) =>
+            _client.GetDatabase("admin").RunCommandAsync<BsonDocument>(new BsonDocument
+            {
+                { "configureFailPoint", "failCommand" },
+                { "mode", new BsonDocument("times", 1) },
+                { "data", new BsonDocument
+                    {
+                        { "failCommands", new BsonArray { command } },
+                        { "blockConnection", true },
+                        { "blockTimeMS", blockTimeMs }
+                    }
+                }
+            }, cancellationToken: TestContext.Current.CancellationToken);
+
+        private Task WaitForDelayedCommandAsync(BsonDocument failPoint) =>
+            _client.GetDatabase("admin").RunCommandAsync<BsonDocument>(new BsonDocument
+            {
+                { "waitForFailPoint", "failCommand" },
+                { "timesEntered", failPoint["count"].ToInt64() + 1 },
+                { "maxTimeMS", 3500 }
+            }, cancellationToken: TestContext.Current.CancellationToken);
+
+        private Task ClearCommandDelayAsync() => _client.GetDatabase("admin").RunCommandAsync<BsonDocument>(
+            new BsonDocument { { "configureFailPoint", "failCommand" }, { "mode", "off" } });
     }
 
     public sealed class MongoDbFixture : IAsyncLifetime
