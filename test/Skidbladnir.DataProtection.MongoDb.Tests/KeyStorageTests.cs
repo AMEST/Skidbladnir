@@ -8,6 +8,8 @@ using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Bson.Serialization.Conventions;
+using MongoDB.Bson.Serialization.IdGenerators;
+using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.Driver;
 using Xunit;
 
@@ -21,25 +23,38 @@ namespace Skidbladnir.DataProtection.MongoDb.Tests
             {
                 new CamelCaseElementNameConvention(),
                 new IgnoreIfNullConvention(true)
-            }, type => type == typeof(DbXmlKey));
+            }, type => type == typeof(DbXmlKey) || type == typeof(V3DbXmlKey));
+
+            BsonClassMap.RegisterClassMap<V3DbXmlKey>(map =>
+            {
+                map.AutoMap();
+                map.MapProperty(x => x.Key).SetIsRequired(true);
+                map.MapIdMember(x => x.Id)
+                    .SetIdGenerator(StringObjectIdGenerator.Instance)
+                    .SetSerializer(new StringSerializer(BsonType.ObjectId));
+                map.MapCreator(x => new V3DbXmlKey(x.Id, x.KeyId, x.Key));
+            });
         }
 
         [Theory]
         [InlineData("example-key-id", "<key id=\"example-key-id\" />")]
         [InlineData(null, "<revocation />")]
-        public void KeyDocumentsKeepLegacyBsonLayout(string keyId, string xml)
+        public void V3CanReadNewDocumentsWithCamelCaseConvention(string keyId, string xml)
         {
-            var legacy = new BsonDocument
+            var id = ObjectId.GenerateNewId();
+            var document = new DbXmlKey
             {
-                { "_id", ObjectId.GenerateNewId() },
-                { "KeyId", BsonValue.Create(keyId) },
-                { "Key", xml }
-            };
+                Id = id,
+                KeyId = keyId,
+                Key = xml
+            }.ToBsonDocument();
 
-            var document = BsonSerializer.Deserialize<DbXmlKey>(legacy);
+            var key = BsonSerializer.Deserialize<V3DbXmlKey>(document);
 
-            Assert.Equal(legacy, document.ToBsonDocument());
-            Assert.True(XNode.DeepEquals(XElement.Parse(xml), XmlRepository.ReadElement(legacy)));
+            Assert.Equal(id.ToString(), key.Id);
+            Assert.Equal(keyId, key.KeyId);
+            Assert.Equal(xml, key.Key);
+            Assert.Equal(BsonValue.Create(keyId), document["keyId"]);
         }
 
         [Theory]
@@ -50,25 +65,38 @@ namespace Skidbladnir.DataProtection.MongoDb.Tests
             "<revocation/>")]
         public void ReadsDocumentsWrittenWithTheV3CamelCaseConvention(string bson, string xml)
         {
-            var element = XmlRepository.ReadElement(BsonDocument.Parse(bson));
+            var element = XmlRepository.ReadElement(BsonDocument.Parse(bson), "Key");
 
             Assert.True(XNode.DeepEquals(XElement.Parse(xml), element));
         }
 
+        [Theory]
+        [InlineData("key", "Key")]
+        [InlineData("storedXml", "storedXml")]
+        public void ReadsXmlFromMappedOrDefaultField(string keyFieldName, string storedFieldName)
+        {
+            var document = new BsonDocument(storedFieldName, "<revocation/>");
+
+            var element = XmlRepository.ReadElement(document, keyFieldName);
+
+            Assert.Equal("revocation", element.Name.LocalName);
+        }
+
         [Fact]
-        public void ReadProjectionIncludesBothXmlFields()
+        public void ReadProjectionIncludesMappedAndLegacyXmlFields()
         {
             var serializer = BsonSerializer.LookupSerializer<DbXmlKey>();
-            var projection = XmlRepository.KeyProjection.Render(
+            var projection = XmlRepository.CreateKeyProjection("storedXml").Render(
                 new RenderArgs<DbXmlKey>(serializer, BsonSerializer.SerializerRegistry, renderForFind: true));
 
-            Assert.Equal(new BsonDocument { { "Key", 1 }, { "key", 1 }, { "_id", 0 } }, projection.Document);
+            Assert.Equal(new BsonDocument { { "Key", 1 }, { "key", 1 }, { "storedXml", 1 }, { "_id", 0 } },
+                projection.Document);
         }
 
         [Fact]
         public void RejectsDocumentsWithoutXml()
         {
-            Assert.Throws<FormatException>(() => XmlRepository.ReadElement(new BsonDocument()));
+            Assert.Throws<FormatException>(() => XmlRepository.ReadElement(new BsonDocument(), "key"));
         }
 
         [Fact]
@@ -91,6 +119,20 @@ namespace Skidbladnir.DataProtection.MongoDb.Tests
         {
             var options = services.GetRequiredService<IOptions<KeyManagementOptions>>();
             return Assert.IsType<XmlRepository>(options.Value.XmlRepository);
+        }
+
+        private sealed class V3DbXmlKey
+        {
+            public V3DbXmlKey(string id, string keyId, string key)
+            {
+                Id = id;
+                KeyId = keyId;
+                Key = key;
+            }
+
+            public string Id { get; internal set; }
+            public string KeyId { get; internal set; }
+            public string Key { get; internal set; }
         }
     }
 }

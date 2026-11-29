@@ -56,4 +56,4 @@ services.AddDataProtection()
 
 The application owns the supplied client. When you pass a connection string, the service provider owns the client and creates it on the first key read or write.
 
-The default collection is `dataProtection`. New documents use `_id` as ObjectId, `KeyId`, and `Key`. Existing key and revocation documents with XML in `Key` or the legacy camel-case field `key` can be read without migration.
+The default collection is `dataProtection`. New documents use an ObjectId for `_id` and follow the application's BSON conventions for `KeyId` and `Key`, as in v3. The repository also reads existing key and revocation documents with XML in `Key` or `key`.

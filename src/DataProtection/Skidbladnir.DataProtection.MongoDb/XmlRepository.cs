@@ -10,14 +10,8 @@ namespace Skidbladnir.DataProtection.MongoDb
 {
     internal sealed class XmlRepository : IXmlRepository
     {
-        private const string LegacyKeyFieldName = "key";
-
-        internal static readonly ProjectionDefinition<DbXmlKey, BsonDocument> KeyProjection = new BsonDocument
-        {
-            { DbXmlKey.KeyFieldName, 1 },
-            { LegacyKeyFieldName, 1 },
-            { "_id", 0 }
-        };
+        private const string DefaultKeyFieldName = nameof(DbXmlKey.Key);
+        private const string CamelCaseKeyFieldName = "key";
 
         private readonly Lazy<IMongoCollection<DbXmlKey>> _collection;
 
@@ -28,22 +22,40 @@ namespace Skidbladnir.DataProtection.MongoDb
 
         public IReadOnlyCollection<XElement> GetAllElements()
         {
+            var collection = _collection.Value;
+            var keyFieldName = new StringFieldDefinition<DbXmlKey>(DefaultKeyFieldName)
+                .Render(new RenderArgs<DbXmlKey>(collection.DocumentSerializer, collection.Settings.SerializerRegistry))
+                .FieldName;
+
             // Data Protection exposes a synchronous repository and refreshes the key ring itself.
-            return _collection.Value.Find(FilterDefinition<DbXmlKey>.Empty)
-                .Project(KeyProjection)
+            return collection.Find(FilterDefinition<DbXmlKey>.Empty)
+                .Project(CreateKeyProjection(keyFieldName))
                 .ToEnumerable()
-                .Select(ReadElement)
+                .Select(document => ReadElement(document, keyFieldName))
                 .ToList();
         }
 
-        internal static XElement ReadElement(BsonDocument document)
+        internal static ProjectionDefinition<DbXmlKey, BsonDocument> CreateKeyProjection(string keyFieldName)
         {
-            var xml = document.GetValue(DbXmlKey.KeyFieldName, BsonNull.Value);
+            return new BsonDocument
+            {
+                [DefaultKeyFieldName] = 1,
+                [CamelCaseKeyFieldName] = 1,
+                [keyFieldName] = 1,
+                ["_id"] = 0
+            };
+        }
+
+        internal static XElement ReadElement(BsonDocument document, string keyFieldName)
+        {
+            var xml = document.GetValue(keyFieldName, BsonNull.Value);
             if (xml.IsBsonNull)
-                xml = document.GetValue(LegacyKeyFieldName, BsonNull.Value);
+                xml = document.GetValue(DefaultKeyFieldName, BsonNull.Value);
+            if (xml.IsBsonNull)
+                xml = document.GetValue(CamelCaseKeyFieldName, BsonNull.Value);
 
             if (!xml.IsString)
-                throw new FormatException("The MongoDB Data Protection document must contain XML in 'Key' or 'key'.");
+                throw new FormatException("The MongoDB Data Protection document is missing a key field containing XML.");
 
             return XElement.Parse(xml.AsString, LoadOptions.PreserveWhitespace);
         }
