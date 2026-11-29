@@ -60,7 +60,7 @@ namespace Skidbladnir.Storage.S3
                 Key = pathToFile.NormalizePath()
             };
             var result = await _client.GetObjectAsync(request);
-            var fileInfo = new Abstractions.FileInfo(pathToFile.NormalizePath(), result.ContentLength, result.LastModified);
+            var fileInfo = new Abstractions.FileInfo(pathToFile.NormalizePath(), result.ContentLength, result.LastModified.GetValueOrDefault());
             return new DownloadResult(fileInfo, result.ResponseStream);
         }
 
@@ -92,7 +92,7 @@ namespace Skidbladnir.Storage.S3
                 Key = pathToFile.NormalizePath()
             };
             var result = await _client.GetObjectMetadataAsync(request);
-            return new Abstractions.FileInfo(pathToFile.NormalizePath(), result.ContentLength, result.LastModified);
+            return new Abstractions.FileInfo(pathToFile.NormalizePath(), result.ContentLength, result.LastModified.GetValueOrDefault());
         }
 
         public async Task<Abstractions.FileInfo[]> GetFilesAsync(string path)
@@ -104,9 +104,9 @@ namespace Skidbladnir.Storage.S3
                 Prefix = path.NormalizePath()
             };
             var result = await _client.ListObjectsAsync(request);
-            return result.S3Objects.Select(o =>
-                    new Abstractions.FileInfo(o.Key, o.Size, o.LastModified)
-                ).ToArray();
+            return result.S3Objects
+                ?.Select(o => new Abstractions.FileInfo(o.Key, o.Size.GetValueOrDefault(), o.LastModified.GetValueOrDefault()))
+                .ToArray() ?? Array.Empty<Abstractions.FileInfo>();
         }
 
         public async Task MoveAsync(string srcPath, string destPath)
@@ -132,7 +132,7 @@ namespace Skidbladnir.Storage.S3
         {
             var bucketSearchRequest = new ListBucketsRequest();
             var buckets = await _client.ListBucketsAsync(bucketSearchRequest);
-            if(buckets.Buckets.Any(x => x.BucketName == _storageInfo.Bucket))
+            if (buckets.Buckets?.Any(x => x.BucketName == _storageInfo.Bucket) == true)
                 return;
             
             var bucketCreateRequest = new PutBucketRequest(){

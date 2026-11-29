@@ -14,6 +14,8 @@
 
 Skidbladnir - This is the general name for a repository containing useful libraries for simplified creation of applications, implementation of clients for services, simple modular system, as well as just useful tools.
 
+Skidbladnir 3 targets .NET 10. The MongoDB-backed packages require MongoDB Server 4.4 or later.
+
 ## Content of Skidbladnir
 
 The repository contains the following directions and libraries:

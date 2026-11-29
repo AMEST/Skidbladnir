@@ -27,7 +27,7 @@ namespace Skidbkadnir.Repository.EntityFrameworkCore.Sample.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("GuidStorage");
+                    b.ToTable("GuidsStorage");
                 });
 
             modelBuilder.Entity("Skidbkadnir.Repository.EntityFrameworkCore.Sample.entities.SimpleMessage", b =>

@@ -60,3 +60,38 @@ public class StartupModule : Module
 
 }
 ```
+
+### Expiration and upgrades
+
+Include the database name in the MongoDB connection string. The cache uses the `DistributedCache` collection.
+Entries with no expiration options persist until removed or replaced. `Get` and `Refresh`
+extend a sliding lifetime up to the absolute deadline, when one is configured.
+
+The cache creates a sparse TTL index on `ExpiresAtUtc` on first use. The MongoDB account
+needs permission to create that index. If you provision indexes separately, create it with
+`db.DistributedCache.createIndex({ ExpiresAtUtc: 1 }, { expireAfterSeconds: 0, sparse: true })`
+and set `CreateExpirationIndex = false`. The cache filters expired records during reads
+while MongoDB removes them in the background.
+
+Upgrade all instances sharing the collection together because earlier versions cannot read
+the new document format. The first access checks each old entry using its original expiration
+rules. An active entry then uses the new sliding expiration rules, with the original absolute
+deadline as its limit. Old entries written without expiration options remain expired.
+
+After stopping all instances that write the old format, run this backfill once for each cache
+database so that MongoDB can also expire legacy records that are never read.
+
+```csharp
+await MongoDistributedCacheMigration.BackfillLegacyExpirationAsync(
+    new DistributedCacheMongoModuleConfiguration { ConnectionString = connectionString });
+```
+
+The backfill adds deadlines in batches and can be retried. It preserves the original
+expiration rules until each entry is read and leaves new entries alone. Set
+`CreateExpirationIndex = false` in the configuration if the TTL index is managed externally.
+
+### Integration tests
+
+With Docker running, use `dotnet test Skidbladnir.sln` to run the integration tests locally.
+Testcontainers starts a shared MongoDB container, and each test uses its own database.
+CI excludes tests labeled `Category=Integration` with `--filter "Category!=Integration"`.
