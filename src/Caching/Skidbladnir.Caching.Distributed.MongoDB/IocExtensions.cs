@@ -1,6 +1,6 @@
-﻿using Microsoft.Extensions.Caching.Distributed;
+﻿using System;
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
-using MongoDB.Bson.Serialization;
 
 namespace Skidbladnir.Caching.Distributed.MongoDB
 {
@@ -12,8 +12,8 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
         public static IServiceCollection AddMongoDistributedCache(this IServiceCollection services,
             string connectionString)
         {
-            return services.AddMongoDistributedCache(new DistributedCacheMongoModuleConfiguration()
-                {ConnectionString = connectionString});
+            return services.AddMongoDistributedCache(new DistributedCacheMongoModuleConfiguration
+                { ConnectionString = connectionString });
         }
 
         /// <summary>
@@ -22,7 +22,11 @@ namespace Skidbladnir.Caching.Distributed.MongoDB
         public static IServiceCollection AddMongoDistributedCache(this IServiceCollection services,
             DistributedCacheMongoModuleConfiguration configuration)
         {
-            BsonClassMap.RegisterClassMap(new CacheEntryMap());
+            ArgumentNullException.ThrowIfNull(services);
+            ArgumentNullException.ThrowIfNull(configuration);
+            if (string.IsNullOrWhiteSpace(configuration.ConnectionString))
+                throw new ArgumentException("A MongoDB cache connection string is required.", nameof(configuration));
+
             return services
                 .AddSingleton(configuration)
                 .AddSingleton<MongoDbContext>()

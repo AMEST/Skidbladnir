@@ -1,59 +1,118 @@
 ﻿using System;
+using Microsoft.Extensions.Caching.Distributed;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Driver;
 
 namespace Skidbladnir.Caching.Distributed.MongoDB
 {
-    internal class CacheEntry
+    [BsonIgnoreExtraElements]
+    internal sealed class CacheEntry
     {
-        private readonly TimeSpan _minRefreshTime = TimeSpan.FromSeconds(1);
+        private static readonly UpdateDefinitionBuilder<CacheEntry> Updates = Builders<CacheEntry>.Update;
 
-        public CacheEntry(string key)
-        {
-            Id = key;
-        }
-
+        [BsonId]
+        [BsonRequired]
         public string Id { get; set; }
 
         public byte[] Value { get; set; }
 
+        [BsonIgnoreIfNull]
         [BsonRepresentation(BsonType.Array)]
         public DateTimeOffset? AbsoluteExpiration { get; set; }
 
-        public TimeSpan? AbsoluteExpirationRelativeToNow { get; set; }
-
+        [BsonIgnoreIfNull]
         public TimeSpan? SlidingExpiration { get; set; }
 
+        [BsonIgnoreIfNull]
+        [BsonElement(nameof(ExpiresAtUtc))]
+        public DateTime? ExpiresAtUtc { get; set; }
+
+        [BsonIgnoreIfNull]
+        public ObjectId? Version { get; set; }
+
+        // These fields are read from documents written by earlier versions.
+        [BsonIgnoreIfNull]
+        public TimeSpan? AbsoluteExpirationRelativeToNow { get; set; }
+
+        [BsonIgnoreIfNull]
         [BsonRepresentation(BsonType.Array)]
-        public DateTimeOffset CreationDateTimeOffset { get; set; }
+        public DateTimeOffset? CreationDateTimeOffset { get; set; }
 
-        public bool IsExpired()
+        public static CacheEntry Create(string key, byte[] value, DistributedCacheEntryOptions options, DateTime now)
         {
-            var now = DateTimeOffset.UtcNow;
-            if (AbsoluteExpiration != null)
-                return AbsoluteExpiration < now;
+            ArgumentNullException.ThrowIfNull(key);
+            ArgumentNullException.ThrowIfNull(value);
+            ArgumentNullException.ThrowIfNull(options);
 
-            if (AbsoluteExpirationRelativeToNow != null)
-                return CreationDateTimeOffset.Add(AbsoluteExpirationRelativeToNow.Value) < now;
-
-            if (SlidingExpiration != null && CreationDateTimeOffset.Add(SlidingExpiration.Value) > now)
+            var absoluteExpiration = options.AbsoluteExpiration?.UtcDateTime ??
+                                     AddLifetime(now, options.AbsoluteExpirationRelativeToNow);
+            return new CacheEntry
             {
-                CreationDateTimeOffset = DateTimeOffset.UtcNow;
-                return false;
-            }
-
-            return true;
+                Id = key,
+                Value = value,
+                Version = ObjectId.GenerateNewId(),
+                AbsoluteExpiration = absoluteExpiration,
+                SlidingExpiration = options.SlidingExpiration,
+                ExpiresAtUtc = GetExpiration(now, absoluteExpiration, options.SlidingExpiration)
+            };
         }
 
-        public bool IsRefreshNeeded()
+        public (bool IsExpired, UpdateDefinition<CacheEntry> Update) Access(DateTime now)
         {
+            if (!Version.HasValue && CreationDateTimeOffset is { } created)
+                return AccessLegacy(now, created.UtcDateTime);
+
+            if (ExpiresAtUtc <= now)
+                return (true, null);
+
             if (!SlidingExpiration.HasValue)
-                return false;
+                return (false, null);
 
-            if (DateTimeOffset.UtcNow - CreationDateTimeOffset <= _minRefreshTime)
-                return false;
+            var nextExpiration = GetExpiration(now, AbsoluteExpiration?.UtcDateTime, SlidingExpiration);
+            return nextExpiration > ExpiresAtUtc
+                ? (false, Updates.Max(entry => entry.ExpiresAtUtc, nextExpiration))
+                : (false, null);
+        }
 
-            return true;
+        private (bool IsExpired, UpdateDefinition<CacheEntry> Update) AccessLegacy(DateTime now, DateTime created)
+        {
+            var absoluteExpiration = AbsoluteExpiration?.UtcDateTime ??
+                                     AddLifetime(created, AbsoluteExpirationRelativeToNow);
+            var expiration = GetExpiration(created, absoluteExpiration, SlidingExpiration);
+            if (!expiration.HasValue)
+                return (false, null);
+
+            var isExpired = expiration <= now;
+            var nextExpiration = isExpired ? expiration : GetExpiration(now, absoluteExpiration, SlidingExpiration);
+            return (isExpired, Updates
+                .Set(entry => entry.Version, ObjectId.GenerateNewId())
+                .Set(entry => entry.AbsoluteExpiration, (DateTimeOffset?)absoluteExpiration)
+                .Set(entry => entry.ExpiresAtUtc, nextExpiration)
+                .Unset(entry => entry.AbsoluteExpirationRelativeToNow)
+                .Unset(entry => entry.CreationDateTimeOffset));
+        }
+
+        private static DateTime? GetExpiration(DateTime now, DateTime? absoluteExpiration, TimeSpan? sliding)
+        {
+            var expiration = AddLifetime(now, sliding);
+            if (absoluteExpiration.HasValue && (!expiration.HasValue || absoluteExpiration < expiration))
+                expiration = absoluteExpiration;
+            if (!expiration.HasValue)
+                return null;
+
+            // BSON dates have millisecond precision. Round up to keep positive sub-millisecond lifetimes usable.
+            var date = expiration.Value;
+            var remainder = date.Ticks % TimeSpan.TicksPerMillisecond;
+            var extraTicks = remainder == 0 ? 0 : TimeSpan.TicksPerMillisecond - remainder;
+            return date.AddTicks(Math.Min(extraTicks, DateTime.MaxValue.Ticks - date.Ticks));
+        }
+
+        private static DateTime? AddLifetime(DateTime now, TimeSpan? lifetime)
+        {
+            return lifetime.HasValue
+                ? now.AddTicks(Math.Min(lifetime.Value.Ticks, DateTime.MaxValue.Ticks - now.Ticks))
+                : null;
         }
     }
 }

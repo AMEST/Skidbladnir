@@ -60,3 +60,24 @@ public class StartupModule : Module
 
 }
 ```
+
+### Expiration and upgrades
+
+Include the database name in the MongoDB connection string. The cache uses the `DistributedCache` collection.
+Entries with no expiration options persist until removed or replaced. `Get` and `Refresh`
+extend a sliding lifetime up to the absolute deadline, when one is configured.
+
+The cache creates a sparse TTL index on `ExpiresAtUtc` on first use. The MongoDB account
+needs permission to create that index. If you provision indexes separately, create it with
+`db.DistributedCache.createIndex({ ExpiresAtUtc: 1 }, { expireAfterSeconds: 0, sparse: true })`
+and set `CreateExpirationIndex = false`. The cache filters expired records during reads
+while MongoDB removes them in the background.
+
+Upgrade all instances sharing the collection together because earlier versions cannot read
+the new document format. Existing records with expiration options are converted on first access.
+Legacy records that are never accessed lack the TTL field and can be cleared separately if needed.
+
+### Integration tests
+
+Set `SKIDBLADNIR_TEST_MONGODB` to a connection string for a test MongoDB instance and
+run `dotnet test Skidbladnir.sln`. The tests create and drop their own databases.
