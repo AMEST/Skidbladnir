@@ -46,3 +46,24 @@ public void ConfigureServices(this IServiceCollection services)
     services.AddDataProtectionMongoDb("ConnectionString");
 }
 ```
+
+If the application already has an `IMongoDatabase`, pass it to the provider to reuse its client:
+
+```csharp
+services.AddDataProtection()
+    .PersistKeysToMongoDb(database, "data_protection_keys");
+```
+
+The application owns the supplied client. When you pass a connection string, the service provider owns the client and creates it on the first key read or write.
+
+The default collection is `dataProtection`. New documents use an ObjectId for `_id` and follow the BSON conventions in effect when the application first registers the Data Protection provider, as in v3. The repository also reads existing key and revocation documents with XML in `Key` or `key`.
+
+## Integration tests
+
+With Docker running, run the MongoDB integration tests from the repository root.
+
+```sh
+dotnet test test/Skidbladnir.DataProtection.MongoDb.IntegrationTests --filter "Category=Integration"
+```
+
+These tests start MongoDB through Testcontainers and skip when `CI=true`. Use `--filter "Category!=Integration"` to exclude them from a local solution test run.
