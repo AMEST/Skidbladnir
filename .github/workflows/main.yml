@@ -23,9 +23,9 @@ jobs:
         $version = & "$env:RUNNER_TEMP/minver/minver.exe" --tag-prefix v --minimum-major-minor 3.0 --default-pre-release-identifiers unstalable
         "PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
     - name: Restore and Build
-      run: dotnet build --configuration Release "-p:Version=$env:PACKAGE_VERSION"
+      run: dotnet build Skidbladnir.slnx --configuration Release "-p:Version=$env:PACKAGE_VERSION"
     - name: Run unit tests
-      run: dotnet test --configuration Release --no-build --filter "Category!=Integration"
+      run: dotnet test Skidbladnir.slnx --configuration Release --no-build --filter "Category!=Integration"
     - name: Pack package
       run: |
         $PSNativeCommandUseErrorActionPreference = $true

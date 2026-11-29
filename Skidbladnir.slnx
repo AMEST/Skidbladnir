@@ -1,0 +1,60 @@
+<Solution>
+  <Folder Name="/samples/" />
+  <Folder Name="/samples/Messaging/">
+    <Project Path="samples/Messaging/Skidbladnir.Messaging.Redis.Sample/Skidbladnir.Messaging.Redis.Sample.csproj" Type="fae04ec0-301f-11d3-bf4b-00c04f79efbd" />
+  </Folder>
+  <Folder Name="/samples/Modules/">
+    <Project Path="samples/Modules/Skidbladnir.Modules.Sample.Core/Skidbladnir.Modules.Sample.Core.csproj" />
+    <Project Path="samples/Modules/Skidbladnir.Modules.Sample/Skidbladnir.Modules.Sample.csproj">
+      <Build Solution="Release|*" Project="false" />
+    </Project>
+  </Folder>
+  <Folder Name="/samples/Repository/">
+    <Project Path="samples/Repository/Skidbkadnir.Repository.EntityFrameworkCore.Sample/Skidbkadnir.Repository.EntityFrameworkCore.Sample.csproj" />
+  </Folder>
+  <Folder Name="/samples/Storage/">
+    <Project Path="samples/Storage/Skidbladnir.Storage.GridFsStorage.Sample/Skidbladnir.Storage.GridFsStorage.Sample.csproj">
+      <Build Solution="Release|*" Project="false" />
+    </Project>
+    <Project Path="samples/Storage/Skidbladnir.Storage.LocalFileStorage.Sample/Skidbladnir.Storage.LocalFileStorage.Sample.csproj">
+      <Build Solution="Release|*" Project="false" />
+    </Project>
+    <Project Path="samples/Storage/Skidbladnir.Storage.S3.Sample/Skidbladnir.Storage.S3.Sample.csproj" />
+    <Project Path="samples/Storage/Skidbladnir.Storage.WebDav.Sample/Skidbladnir.Storage.WebDav.Sample.csproj" />
+  </Folder>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Caching/">
+    <Project Path="src/Caching/Skidbladnir.Caching.Distributed.MongoDB/Skidbladnir.Caching.Distributed.MongoDB.csproj" />
+  </Folder>
+  <Folder Name="/src/DataProtection/">
+    <Project Path="src/DataProtection/Skidbladnir.DataProtection.MongoDb/Skidbladnir.DataProtection.MongoDb.csproj" />
+  </Folder>
+  <Folder Name="/src/Messaging/">
+    <Project Path="src/Messaging/Skidbladnir.Messaging.Abstractions/Skidbladnir.Messaging.Abstractions.csproj" />
+    <Project Path="src/Messaging/Skidbladnir.Messaging.Redis/Skidbladnir.Messaging.Redis.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/">
+    <Project Path="src/Modules/Skidbladnir.Modules/Skidbladnir.Modules.csproj" />
+  </Folder>
+  <Folder Name="/src/Repository/">
+    <Project Path="src/Repository/Skidbladnir.Repository.Abstractions/Skidbladnir.Repository.Abstractions.csproj" />
+    <Project Path="src/Repository/Skidbladnir.Repository.EntityFrameworkCore/Skidbladnir.Repository.EntityFrameworkCore.csproj" />
+    <Project Path="src/Repository/Skidbladnir.Repository.MongoDB/Skidbladnir.Repository.MongoDB.csproj" />
+  </Folder>
+  <Folder Name="/src/Storage/">
+    <Project Path="src/Storage/Skidbladnir.Storage.Abstractions/Skidbladnir.Storage.Abstractions.csproj" />
+    <Project Path="src/Storage/Skidbladnir.Storage.GridFS/Skidbladnir.Storage.GridFS.csproj" />
+    <Project Path="src/Storage/Skidbladnir.Storage.LocalFileStorage/Skidbladnir.Storage.LocalFileStorage.csproj" />
+    <Project Path="src/Storage/Skidbladnir.Storage.S3/Skidbladnir.Storage.S3.csproj" />
+    <Project Path="src/Storage/Skidbladnir.Storage.WebDav/Skidbladnir.Storage.WebDav.csproj" />
+  </Folder>
+  <Folder Name="/src/Utility/">
+    <Project Path="src/Utility/Skidbladnir.Utility.Common/Skidbladnir.Utility.Common.csproj" />
+  </Folder>
+  <Folder Name="/test/">
+    <Project Path="test/Skidbladnir.Caching.Distributed.MongoDB.Tests/Skidbladnir.Caching.Distributed.MongoDB.Tests.csproj" />
+    <Project Path="test/Skidbladnir.DataProtection.MongoDb.IntegrationTests/Skidbladnir.DataProtection.MongoDb.IntegrationTests.csproj" />
+    <Project Path="test/Skidbladnir.DataProtection.MongoDb.Tests/Skidbladnir.DataProtection.MongoDb.Tests.csproj" />
+    <Project Path="test/Skidbladnir.Modules.Tests/Skidbladnir.Modules.Tests.csproj" />
+  </Folder>
+</Solution>
