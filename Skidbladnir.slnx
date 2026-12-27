@@ -55,6 +55,7 @@
     <Project Path="test/Skidbladnir.Caching.Distributed.MongoDB.Tests/Skidbladnir.Caching.Distributed.MongoDB.Tests.csproj" />
     <Project Path="test/Skidbladnir.DataProtection.MongoDb.IntegrationTests/Skidbladnir.DataProtection.MongoDb.IntegrationTests.csproj" />
     <Project Path="test/Skidbladnir.DataProtection.MongoDb.Tests/Skidbladnir.DataProtection.MongoDb.Tests.csproj" />
+    <Project Path="test/Skidbladnir.Messaging.Redis.Tests/Skidbladnir.Messaging.Redis.Tests.csproj" />
     <Project Path="test/Skidbladnir.Modules.Tests/Skidbladnir.Modules.Tests.csproj" />
   </Folder>
 </Solution>

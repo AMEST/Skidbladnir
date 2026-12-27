@@ -91,7 +91,7 @@ Inside `StartupModule.cs` add depended module `RedisBusModule` and register cons
 
 ```csharp
 var builder = Host.CreateApplicationBuilder(args);
-var redis = builder.Configuration.GetSection("RedisBus").Get<RedisBusModuleConfiguration>();
+var redis = builder.Configuration.GetRequiredSection("RedisBus").Get<RedisBusModuleConfiguration>();
 
 builder.Services.AddRedisBus(redis)
     .AddConsumer<SampleConsumer>();
@@ -100,7 +100,6 @@ await builder.Build().RunAsync();
 ```
 
 The host starts the Redis subscriptions and command processing automatically. When using an `IServiceProvider` without a host, call `await provider.StartRedisBus()` after building it and `await provider.StopRedisBus()` before disposing it.
-
 
 #### Publish event
 At now, we can get `IMessageSender` from DI and publish event:
@@ -125,3 +124,7 @@ At now, we can get `IMessageSender` from DI and publish event:
     }
 
 ```
+
+### Integration tests
+
+Set `SKIDBLADNIR_TEST_REDIS` to the connection string of a dedicated Redis test instance and run `dotnet test test/Skidbladnir.Messaging.Redis.Tests` from the repository root. The timeout recovery test briefly pauses that instance with `CLIENT PAUSE` and resumes it with `CLIENT UNPAUSE`.

@@ -1,0 +1,34 @@
+using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Skidbladnir.Messaging.Abstractions;
+using Xunit;
+
+namespace Skidbladnir.Messaging.Redis.Tests
+{
+    public class RegistrationTests
+    {
+        [Fact]
+        public async Task HostedAndManualLifecycleShareOneWorker()
+        {
+            var services = new ServiceCollection();
+            var configuration = new RedisBusModuleConfiguration { ConnectionString = "localhost:1" };
+            services.AddRedisBus(configuration);
+            services.AddRedisBus(configuration);
+            using var provider = services.BuildServiceProvider(validateScopes: true);
+            var worker = Assert.IsAssignableFrom<BackgroundService>(Assert.Single(provider.GetServices<IHostedService>()));
+            Assert.Single(provider.GetServices<IMessageSender>());
+
+            await provider.StartRedisBus();
+            var initialExecution = worker.ExecuteTask;
+            Assert.NotNull(initialExecution);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
+            Assert.Same(initialExecution, worker.ExecuteTask);
+
+            await provider.StopRedisBus();
+            await provider.StartRedisBus();
+            Assert.NotSame(initialExecution, worker.ExecuteTask);
+            await provider.StopRedisBus();
+        }
+    }
+}

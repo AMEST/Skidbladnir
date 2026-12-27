@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,9 +30,10 @@ namespace Skidbladnir.Messaging.Redis
                 foreach (var consumer in _consumers)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    await _bus.Subscribe(consumer);
+                    await _bus.Subscribe(consumer).WaitAsync(cancellationToken);
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 await base.StartAsync(cancellationToken);
                 _started = true;
             }
@@ -53,13 +55,25 @@ namespace Skidbladnir.Messaging.Redis
 
         public override async Task StopAsync(CancellationToken cancellationToken)
         {
-            await _lifecycle.WaitAsync(cancellationToken);
+            try
+            {
+                await StopBusAsync().WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // The caller can stop waiting while the worker and connection finish shutting down.
+            }
+        }
+
+        private async Task StopBusAsync()
+        {
+            await _lifecycle.WaitAsync();
             try
             {
                 if (!_started)
                     return;
 
-                await base.StopAsync(cancellationToken);
+                await base.StopAsync(CancellationToken.None);
                 _started = false;
                 await _bus.CloseConnectionAsync();
             }

@@ -96,7 +96,6 @@ namespace Skidbladnir.Messaging.Redis
 
         private async Task ProcessQueue(IGrouping<Type, IRedisConsumer> consumers, CancellationToken stoppingToken)
         {
-            var db = GetConnection().GetDatabase();
             var commandQueue =
                 string.Format(CommandQueueTemplate, _configuration.VirtualHost, consumers.Key.Name);
 
@@ -104,14 +103,22 @@ namespace Skidbladnir.Messaging.Redis
             var channelName = new RedisChannel(commandQueue, RedisChannel.PatternMode.Literal);
             
             var processedMessages = 0;
-            while (!stoppingToken.IsCancellationRequested)
+            try
             {
-                var command = await db.ListLeftPopAsync(commandQueueKey);
-                if (command.IsNullOrEmpty)
-                    break;
+                var db = GetConnection().GetDatabase();
+                while (!stoppingToken.IsCancellationRequested)
+                {
+                    var command = await db.ListLeftPopAsync(commandQueueKey);
+                    if (command.IsNullOrEmpty)
+                        break;
 
-                await Task.WhenAll(consumers.Select(consumer => consumer.Consume(channelName, command)));
-                processedMessages++;
+                    await Task.WhenAll(consumers.Select(consumer => consumer.Consume(channelName, command)));
+                    processedMessages++;
+                }
+            }
+            catch (Exception exception) when (exception is RedisConnectionException or RedisTimeoutException)
+            {
+                _logger.LogWarning(exception, "Redis command polling failed for {CommandQueue}. Retrying", commandQueue);
             }
 
             if (processedMessages > 0)
