@@ -17,7 +17,6 @@ This library implements a Microsoft DataProtection abstraction using MongoDB as 
 For use you needed install packages:
 
 ```
-Install-Package Skidbladnir.Modules
 Install-Package Skidbladnir.DataProtection.MongoDB
 ```
 
@@ -42,7 +41,6 @@ public void ConfigureServices(this IServiceCollection services)
 ```c#
 public void ConfigureServices(this IServiceCollection services)
 {
-    services.AddDataProtection();
     services.AddDataProtectionMongoDb("ConnectionString");
 }
 ```
@@ -57,6 +55,18 @@ services.AddDataProtection()
 The application owns the supplied client. When you pass a connection string, the service provider owns the client and creates it on the first key read or write.
 
 The default collection is `dataProtection`. New documents use an ObjectId for `_id` and follow the BSON conventions in effect when the application first registers the Data Protection provider, as in v3. The repository also reads existing key and revocation documents with XML in `Key` or `key`.
+
+##### Register through Skidbladnir.Modules
+
+Include `DataProtectionMongoModule` in your startup module's `DependsModules` and add a `DataProtectionMongoModuleConfiguration` when configuring the host.
+
+```csharp
+hostBuilder.UseSkidbladnirModules<StartupModule>(modules =>
+    modules.Add(new DataProtectionMongoModuleConfiguration
+    {
+        ConnectionString = connectionString
+    }));
+```
 
 ## Integration tests
 

@@ -17,7 +17,6 @@ This library implements a Microsoft distributed cache abstraction using MongoDB 
 For use you needed install packages:
 
 ```
-Install-Package Skidbladnir.Modules
 Install-Package Skidbladnir.Caching.Distributed.MongoDB
 ```
 
@@ -92,6 +91,6 @@ expiration rules until each entry is read and leaves new entries alone. Set
 
 ### Integration tests
 
-With Docker running, use `dotnet test Skidbladnir.sln` to run the integration tests locally.
+With Docker running, use `dotnet test Skidbladnir.slnx` to run the integration tests locally.
 Testcontainers starts a shared MongoDB container, and each test uses its own database.
 CI excludes tests labeled `Category=Integration` with `--filter "Category!=Integration"`.

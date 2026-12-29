@@ -27,23 +27,30 @@ namespace Skidbladnir.Messaging.Redis
             _redisBus = redisBus;
         }
 
-        public async Task Consume(RedisChannel channel, RedisValue message)
+        public async Task Consume(RedisChannel channel, RedisValue message,
+            CancellationToken cancellationToken = default)
         {
+            var isEvent = channel.ToString()
+                .StartsWith($"messaging:{_configuration.VirtualHost}:event", StringComparison.Ordinal);
             try
             {
                 var payload = JsonSerializer.Deserialize<TMessage>(message.ToString());
-                await _consumer.ConsumeAsync(payload, CancellationToken.None);
+                await _consumer.ConsumeAsync(payload, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                if (!isEvent)
+                    await _redisBus.SendRawAsync(typeof(TMessage), message, _configuration.VirtualHost);
             }
             catch (Exception e)
             {
-                if (channel.ToString()
-                    .StartsWith($"messaging:{_configuration.VirtualHost}:event"))
+                if (isEvent)
                 {
-                    _logger.LogError("Error occurred while consume message", e);
+                    _logger.LogError(e, "Error occurred while consume message");
                     throw;
                 }
-                _logger.LogError("Error occurred while consume command. Retry send command", e);
-                await _redisBus.SendAsync(typeof(TMessage), message.ToString(), _configuration.VirtualHost);
+                _logger.LogError(e, "Error occurred while consume command. Retry send command");
+                await _redisBus.SendRawAsync(typeof(TMessage), message, _configuration.VirtualHost);
             }
         }
     }
