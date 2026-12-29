@@ -1,7 +1,9 @@
+using System;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Skidbladnir.Messaging.Abstractions;
+using Skidbladnir.Modules;
 using Xunit;
 
 namespace Skidbladnir.Messaging.Redis.Tests
@@ -29,6 +31,29 @@ namespace Skidbladnir.Messaging.Redis.Tests
             await provider.StartRedisBus();
             Assert.NotSame(initialExecution, worker.ExecuteTask);
             await provider.StopRedisBus();
+        }
+
+        [Fact]
+        public void ModuleRegistrationLeavesBusLifecycleToModuleRunner()
+        {
+            var services = new ServiceCollection();
+            var configuration = new RedisBusModuleConfiguration { ConnectionString = "localhost:1" };
+            services.AddSkidbladnirModules<RedisBusModule>(modules => modules.Add(configuration));
+            using var provider = services.BuildServiceProvider();
+
+            var hostedService = Assert.Single(provider.GetServices<IHostedService>());
+            Assert.IsType<ModuleRunner>(hostedService);
+            Assert.Single(provider.GetServices<IMessageSender>());
+        }
+
+        [Fact]
+        public void AddRedisBusRejectsMissingConnectionString()
+        {
+            var services = new ServiceCollection();
+
+            Assert.Throws<ArgumentNullException>(() => services.AddRedisBus(null));
+            Assert.Throws<ArgumentException>(() =>
+                services.AddRedisBus(new RedisBusModuleConfiguration()));
         }
     }
 }

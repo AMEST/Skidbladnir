@@ -146,6 +146,59 @@ namespace Skidbladnir.Messaging.Redis.Tests
             }
         }
 
+        [Fact(Skip = RedisRequired, SkipUnless = nameof(HasRedis))]
+        public async Task RetriesFailedCommandWithoutDoubleEncodingPayload()
+        {
+            var configuration = CreateConfiguration();
+            var services = new ServiceCollection();
+            services.AddRedisBus(configuration).AddConsumer<FailingOnceConsumer>();
+            using var provider = services.BuildServiceProvider();
+            using var timeout = CreateTimeout();
+            await provider.StartRedisBus();
+
+            try
+            {
+                var consumer = provider.GetRequiredService<FailingOnceConsumer>();
+                var sender = provider.GetRequiredService<IMessageSender>();
+
+                await sender.SendCommandAsync(new Message { Value = "retry" }, configuration.VirtualHost, timeout.Token);
+                Assert.Equal("retry", await consumer.Received.Reader.ReadAsync(timeout.Token));
+            }
+            finally
+            {
+                await provider.StopRedisBus();
+            }
+        }
+
+        [Fact(Skip = RedisRequired, SkipUnless = nameof(HasRedis))]
+        public async Task StopCancelsCommandConsumerAndRequeuesCommand()
+        {
+            var configuration = CreateConfiguration();
+            var services = new ServiceCollection();
+            services.AddRedisBus(configuration).AddConsumer<CancellationAwareConsumer>();
+            using var provider = services.BuildServiceProvider();
+            using var timeout = CreateTimeout();
+            await provider.StartRedisBus();
+
+            try
+            {
+                var consumer = provider.GetRequiredService<CancellationAwareConsumer>();
+                var sender = provider.GetRequiredService<IMessageSender>();
+
+                await sender.SendCommandAsync(new Message { Value = "requeue" }, configuration.VirtualHost, timeout.Token);
+                await consumer.Started.Task.WaitAsync(timeout.Token);
+                await provider.StopRedisBus();
+                await consumer.Canceled.Task.WaitAsync(timeout.Token);
+
+                await provider.StartRedisBus();
+                Assert.Equal("requeue", await consumer.Received.Reader.ReadAsync(timeout.Token));
+            }
+            finally
+            {
+                await provider.StopRedisBus();
+            }
+        }
+
         private static RedisBusModuleConfiguration CreateConfiguration() => new()
         {
             ConnectionString = ConnectionString,
@@ -185,6 +238,49 @@ namespace Skidbladnir.Messaging.Redis.Tests
 
                 NextDelivery.TrySetResult();
                 return Task.CompletedTask;
+            }
+        }
+
+        public sealed class FailingOnceConsumer : IMessageConsumer<Message>
+        {
+            private int _attempts;
+
+            public Channel<string> Received { get; } = Channel.CreateUnbounded<string>();
+
+            public Task ConsumeAsync(Message message, CancellationToken token)
+            {
+                if (Interlocked.Increment(ref _attempts) == 1)
+                    throw new InvalidOperationException("Transient failure");
+
+                return Received.Writer.WriteAsync(message.Value, token).AsTask();
+            }
+        }
+
+        public sealed class CancellationAwareConsumer : IMessageConsumer<Message>
+        {
+            private int _attempts;
+
+            public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource Canceled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public Channel<string> Received { get; } = Channel.CreateUnbounded<string>();
+
+            public async Task ConsumeAsync(Message message, CancellationToken token)
+            {
+                if (Interlocked.Increment(ref _attempts) == 1)
+                {
+                    Started.TrySetResult();
+                    try
+                    {
+                        await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        Canceled.TrySetResult();
+                        throw;
+                    }
+                }
+
+                await Received.Writer.WriteAsync(message.Value, token);
             }
         }
 

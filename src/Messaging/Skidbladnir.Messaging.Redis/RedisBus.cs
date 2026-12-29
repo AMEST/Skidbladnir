@@ -37,13 +37,19 @@ namespace Skidbladnir.Messaging.Redis
                 CommandFlags.FireAndForget);
         }
 
-        public async Task SendAsync(Type messageType, object message, string virtualHost)
+        public Task SendAsync(Type messageType, object message, string virtualHost)
         {
-            var queue = string.Format(CommandQueueTemplate, string.IsNullOrEmpty(virtualHost) ? _configuration.VirtualHost : virtualHost, messageType.Name);
-            await PushCommand(queue, message);
+            var queue = GetCommandQueueName(messageType, virtualHost);
+            return PushCommand(queue, new RedisValue(JsonSerializer.Serialize(message)));
         }
 
-        public Task Subscribe(IRedisConsumer consumer)
+        public Task SendRawAsync(Type messageType, RedisValue message, string virtualHost)
+        {
+            var queue = GetCommandQueueName(messageType, virtualHost);
+            return PushCommand(queue, message);
+        }
+
+        public Task Subscribe(IRedisConsumer consumer, CancellationToken cancellationToken = default)
         {
             var eventChannelName = string.Format(EventKeyTemplate, _configuration.VirtualHost, consumer
                 .GetMessageType()
@@ -52,7 +58,8 @@ namespace Skidbladnir.Messaging.Redis
             var eventChannel = new RedisChannel(eventChannelName, RedisChannel.PatternMode.Literal);
 
             var subscriber = GetConnection().GetSubscriber();
-            return subscriber.SubscribeAsync(eventChannel, (channel, value) => consumer.Consume(channel, value));
+            return subscriber.SubscribeAsync(eventChannel,
+                (channel, value) => consumer.Consume(channel, value, cancellationToken));
         }
 
         public async Task ProcessCommands(IEnumerable<IRedisConsumer> consumers, CancellationToken stoppingToken)
@@ -112,7 +119,8 @@ namespace Skidbladnir.Messaging.Redis
                     if (command.IsNullOrEmpty)
                         break;
 
-                    await Task.WhenAll(consumers.Select(consumer => consumer.Consume(channelName, command)));
+                    await Task.WhenAll(consumers.Select(consumer =>
+                        consumer.Consume(channelName, command, stoppingToken)));
                     processedMessages++;
                 }
             }
@@ -135,10 +143,16 @@ namespace Skidbladnir.Messaging.Redis
             }
         }
 
-        private async Task PushCommand(string queue, object message)
+        private string GetCommandQueueName(Type messageType, string virtualHost)
+        {
+            var queueVirtualHost = string.IsNullOrEmpty(virtualHost) ? _configuration.VirtualHost : virtualHost;
+            return string.Format(CommandQueueTemplate, queueVirtualHost, messageType.Name);
+        }
+
+        private async Task PushCommand(string queue, RedisValue message)
         {
             var db = GetConnection().GetDatabase();
-            await db.ListRightPushAsync(new RedisKey(queue), new RedisValue(JsonSerializer.Serialize(message)));
+            await db.ListRightPushAsync(new RedisKey(queue), message);
         }
     }
 }

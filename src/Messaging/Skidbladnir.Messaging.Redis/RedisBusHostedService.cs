@@ -11,6 +11,7 @@ namespace Skidbladnir.Messaging.Redis
         private readonly RedisBus _bus;
         private readonly IEnumerable<IRedisConsumer> _consumers;
         private readonly SemaphoreSlim _lifecycle = new(1, 1);
+        private CancellationTokenSource _subscriptionCancellation;
         private bool _started;
 
         public RedisBusHostedService(RedisBus bus, IEnumerable<IRedisConsumer> consumers)
@@ -27,10 +28,12 @@ namespace Skidbladnir.Messaging.Redis
                 if (_started)
                     return;
 
+                _subscriptionCancellation = new CancellationTokenSource();
+                var subscriptionToken = _subscriptionCancellation.Token;
                 foreach (var consumer in _consumers)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    await _bus.Subscribe(consumer).WaitAsync(cancellationToken);
+                    await _bus.Subscribe(consumer, subscriptionToken).WaitAsync(cancellationToken);
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
@@ -39,6 +42,9 @@ namespace Skidbladnir.Messaging.Redis
             }
             catch
             {
+                _subscriptionCancellation?.Cancel();
+                _subscriptionCancellation?.Dispose();
+                _subscriptionCancellation = null;
                 await _bus.CloseConnectionAsync();
                 throw;
             }
@@ -73,8 +79,11 @@ namespace Skidbladnir.Messaging.Redis
                 if (!_started)
                     return;
 
+                _subscriptionCancellation?.Cancel();
                 await base.StopAsync(CancellationToken.None);
                 _started = false;
+                _subscriptionCancellation?.Dispose();
+                _subscriptionCancellation = null;
                 await _bus.CloseConnectionAsync();
             }
             finally

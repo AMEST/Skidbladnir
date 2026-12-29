@@ -11,6 +11,7 @@ using MongoDB.Bson.Serialization.Conventions;
 using MongoDB.Bson.Serialization.IdGenerators;
 using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.Driver;
+using Skidbladnir.Modules;
 using Xunit;
 
 namespace Skidbladnir.DataProtection.MongoDb.Tests
@@ -126,6 +127,31 @@ namespace Skidbladnir.DataProtection.MongoDb.Tests
 
             Assert.NotNull(provider.GetRequiredService<IDataProtectionProvider>());
             GetRepository(provider);
+        }
+
+        [Fact]
+        public void ModuleRegistrationEnablesDataProtectionWithMongoKeyStorage()
+        {
+            var services = new ServiceCollection();
+            services.AddSkidbladnirModules<DataProtectionMongoModule>(modules =>
+                modules.Add(new DataProtectionMongoModuleConfiguration
+                {
+                    ConnectionString = "mongodb://localhost/test"
+                }));
+            using var provider = services.BuildServiceProvider();
+
+            Assert.NotNull(provider.GetRequiredService<IDataProtectionProvider>());
+            GetRepository(provider);
+        }
+
+        [Fact]
+        public void RejectsMissingConnectionString()
+        {
+            var services = new ServiceCollection();
+
+            Assert.Throws<ArgumentException>(() => services.AddDataProtectionMongoDb(" "));
+            Assert.Throws<ArgumentException>(() =>
+                services.AddDataProtectionMongoDb(new DataProtectionMongoModuleConfiguration()));
         }
 
         private static BsonSerializationInfo KeyField(string name) =>

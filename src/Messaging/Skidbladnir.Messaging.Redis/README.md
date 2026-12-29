@@ -73,7 +73,7 @@ In `Program.cs` configure Bus settings:
     });
 ```
 
-Inside `StartupModule.cs` add depended module `RedisBusModule` and register consumers:
+Inside `StartupModule.cs` add depended module `RedisBusModule` and register consumers. In this mode `RedisBusModule` owns the bus lifecycle through `ModuleRunner`; `RedisBusHostedService` is not registered as a separate `IHostedService`:
 ```c#
     public class StartupModule : RunnableModule
     {

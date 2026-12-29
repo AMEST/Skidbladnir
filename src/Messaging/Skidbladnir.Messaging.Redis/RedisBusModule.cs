@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Skidbladnir.Modules;
 
 namespace Skidbladnir.Messaging.Redis
@@ -14,7 +15,7 @@ namespace Skidbladnir.Messaging.Redis
         {
             var configuration = Configuration?.Get<RedisBusModuleConfiguration>(null);
             if (configuration != null)
-                services.AddSingleton(configuration);
+                services.TryAddSingleton(configuration);
 
             services.AddRedisBusServices();
             services.AddSingleton(this);
