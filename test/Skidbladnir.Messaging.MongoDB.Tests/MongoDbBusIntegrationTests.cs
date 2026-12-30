@@ -205,6 +205,7 @@ namespace Skidbladnir.Messaging.MongoDB.Tests
         {
             var url = new MongoUrlBuilder(_connectionString)
             {
+                AuthenticationSource = "admin",
                 DatabaseName = $"skidbladnir_messaging_tests_{Guid.NewGuid():N}"
             };
             return new MongoDbBusModuleConfiguration
