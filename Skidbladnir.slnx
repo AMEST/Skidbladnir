@@ -29,6 +29,11 @@
   <Folder Name="/src/DataProtection/">
     <Project Path="src/DataProtection/Skidbladnir.DataProtection.MongoDb/Skidbladnir.DataProtection.MongoDb.csproj" />
   </Folder>
+  <Folder Name="/src/Locking/">
+    <Project Path="src/Locking/Skidbladnir.Locking.Abstractions/Skidbladnir.Locking.Abstractions.csproj" />
+    <Project Path="src/Locking/Skidbladnir.Locking.MongoDB/Skidbladnir.Locking.MongoDB.csproj" />
+    <Project Path="src/Locking/Skidbladnir.Locking.Redis/Skidbladnir.Locking.Redis.csproj" />
+  </Folder>
   <Folder Name="/src/Messaging/">
     <Project Path="src/Messaging/Skidbladnir.Messaging.Abstractions/Skidbladnir.Messaging.Abstractions.csproj" />
     <Project Path="src/Messaging/Skidbladnir.Messaging.InMemory/Skidbladnir.Messaging.InMemory.csproj" />
@@ -57,6 +62,9 @@
     <Project Path="test/Skidbladnir.Caching.Distributed.MongoDB.Tests/Skidbladnir.Caching.Distributed.MongoDB.Tests.csproj" />
     <Project Path="test/Skidbladnir.DataProtection.MongoDb.IntegrationTests/Skidbladnir.DataProtection.MongoDb.IntegrationTests.csproj" />
     <Project Path="test/Skidbladnir.DataProtection.MongoDb.Tests/Skidbladnir.DataProtection.MongoDb.Tests.csproj" />
+    <Project Path="test/Skidbladnir.Locking.MongoDB.Tests/Skidbladnir.Locking.MongoDB.Tests.csproj" />
+    <Project Path="test/Skidbladnir.Locking.Redis.Tests/Skidbladnir.Locking.Redis.Tests.csproj" />
+    <Project Path="test/Skidbladnir.Locking.Tests/Skidbladnir.Locking.Tests.csproj" />
     <Project Path="test/Skidbladnir.Messaging.InMemory.Tests/Skidbladnir.Messaging.InMemory.Tests.csproj" />
     <Project Path="test/Skidbladnir.Messaging.MongoDB.Tests/Skidbladnir.Messaging.MongoDB.Tests.csproj" />
     <Project Path="test/Skidbladnir.Messaging.Redis.Tests/Skidbladnir.Messaging.Redis.Tests.csproj" />

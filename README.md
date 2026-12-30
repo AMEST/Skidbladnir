@@ -27,6 +27,10 @@ The repository contains the following directions and libraries:
   - [DistributedCache.MongoDB](src/Caching/Skidbladnir.Caching.Distributed.MongoDB/README.md) - Distributed cache implementation using MongoDB
 - [DataProtection](src/DataProtection/README.md) - Abstraction of data protection asp net core subsystem for Skidbladnir libraries
   - [DataProtection.MongoDB](src/DataProtection/Skidbladnir.DataProtection.MongoDb/README.md) - Data protection implementation using Skidbladnir.Repository.MongoDB
+- [Locking](src/Locking/README.md) - Local and distributed application locks
+  - [Locking.Abstractions](src/Locking/Skidbladnir.Locking.Abstractions/README.md) - Locking abstractions, universal and in-memory implementations
+  - [Locking.Redis](src/Locking/Skidbladnir.Locking.Redis/README.md) - Distributed lock implementation using Redis and RedLock
+  - [Locking.MongoDB](src/Locking/Skidbladnir.Locking.MongoDB/README.md) - Distributed lock implementation using MongoDB
 - [Modules](src/Modules/Skidbladnir.Modules/README.md) - Simple modular system
 - [Storage](src/Storage/README.md) - File subsystem abstraction
   - [Storage.GridFs](src/Storage/Skidbladnir.Storage.GridFS/README.md) - GridFs storage implementation
