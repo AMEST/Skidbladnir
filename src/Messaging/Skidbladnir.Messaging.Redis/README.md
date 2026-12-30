@@ -127,4 +127,13 @@ At now, we can get `IMessageSender` from DI and publish event:
 
 ### Integration tests
 
-Set `SKIDBLADNIR_TEST_REDIS` to the connection string of a dedicated Redis test instance and run `dotnet test test/Skidbladnir.Messaging.Redis.Tests` from the repository root. The timeout recovery test briefly pauses that instance with `CLIENT PAUSE` and resumes it with `CLIENT UNPAUSE`.
+The integration tests start their own Redis container with Testcontainers, so Docker must be available locally.
+They are marked with the `Integration` category and are excluded from automated runs by the
+`Category!=Integration` filter. Run them locally from the repository root:
+
+```bash
+dotnet test test/Skidbladnir.Messaging.Redis.Tests --filter "Category=Integration"
+```
+
+The timeout recovery test briefly pauses the container with `CLIENT PAUSE` and resumes it with
+`CLIENT UNPAUSE`.

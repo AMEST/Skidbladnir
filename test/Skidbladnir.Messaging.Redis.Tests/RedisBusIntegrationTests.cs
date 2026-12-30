@@ -9,19 +9,22 @@ using Microsoft.Extensions.Logging;
 using Skidbladnir.Messaging.Abstractions;
 using Skidbladnir.Modules;
 using StackExchange.Redis;
+using Testcontainers.Redis;
 using Xunit;
 
 namespace Skidbladnir.Messaging.Redis.Tests
 {
     [Trait("Category", "Integration")]
-    public class RedisBusIntegrationTests
+    public class RedisBusIntegrationTests : IClassFixture<RedisFixture>
     {
-        private const string RedisRequired = "Set SKIDBLADNIR_TEST_REDIS to a test Redis connection string.";
-        private static readonly string ConnectionString = Environment.GetEnvironmentVariable("SKIDBLADNIR_TEST_REDIS");
+        private readonly string _connectionString;
 
-        public static bool HasRedis => !string.IsNullOrWhiteSpace(ConnectionString);
+        public RedisBusIntegrationTests(RedisFixture fixture)
+        {
+            _connectionString = fixture.ConnectionString;
+        }
 
-        [Theory(Skip = RedisRequired, SkipUnless = nameof(HasRedis))]
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
         public async Task HostDeliversEventsAndCommands(bool useModules)
@@ -58,7 +61,7 @@ namespace Skidbladnir.Messaging.Redis.Tests
             }
         }
 
-        [Fact(Skip = RedisRequired, SkipUnless = nameof(HasRedis))]
+        [Fact]
         public async Task RestartWaitsForInFlightCommandAfterStopIsCanceled()
         {
             var configuration = CreateConfiguration();
@@ -96,7 +99,7 @@ namespace Skidbladnir.Messaging.Redis.Tests
             }
         }
 
-        [Fact(Skip = RedisRequired, SkipUnless = nameof(HasRedis))]
+        [Fact]
         public async Task ResumesCommandPollingAfterRedisTimeout()
         {
             var configuration = CreateConfiguration();
@@ -146,7 +149,7 @@ namespace Skidbladnir.Messaging.Redis.Tests
             }
         }
 
-        [Fact(Skip = RedisRequired, SkipUnless = nameof(HasRedis))]
+        [Fact]
         public async Task RetriesFailedCommandWithoutDoubleEncodingPayload()
         {
             var configuration = CreateConfiguration();
@@ -170,7 +173,7 @@ namespace Skidbladnir.Messaging.Redis.Tests
             }
         }
 
-        [Fact(Skip = RedisRequired, SkipUnless = nameof(HasRedis))]
+        [Fact]
         public async Task StopCancelsCommandConsumerAndRequeuesCommand()
         {
             var configuration = CreateConfiguration();
@@ -199,9 +202,9 @@ namespace Skidbladnir.Messaging.Redis.Tests
             }
         }
 
-        private static RedisBusModuleConfiguration CreateConfiguration() => new()
+        private RedisBusModuleConfiguration CreateConfiguration() => new()
         {
-            ConnectionString = ConnectionString,
+            ConnectionString = _connectionString,
             VirtualHost = $"skidbladnir-tests-{Guid.NewGuid():N}"
         };
 
@@ -305,5 +308,17 @@ namespace Skidbladnir.Messaging.Redis.Tests
             {
             }
         }
+    }
+
+    public sealed class RedisFixture : IAsyncLifetime
+    {
+        private readonly RedisContainer _container = new RedisBuilder("redis:7.4").Build();
+
+        public string ConnectionString => _container.GetConnectionString();
+
+        public async ValueTask InitializeAsync() =>
+            await _container.StartAsync(TestContext.Current.CancellationToken);
+
+        public ValueTask DisposeAsync() => _container.DisposeAsync();
     }
 }

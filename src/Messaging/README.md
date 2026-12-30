@@ -31,4 +31,6 @@ There are three main tire use scenarios (Pus / Sub, Send / Receive, Request / Re
 
 ### Implementation
 
-* [Messagin.Redis](Skidbladnir.Messaging.Redis/README.md) - Module implementing messaging using Redis as an intermediary
+* [Messaging.Redis](Skidbladnir.Messaging.Redis/README.md) - Module implementing messaging using Redis as an intermediary
+* [Messaging.MongoDB](Skidbladnir.Messaging.MongoDB/README.md) - Module implementing messaging using MongoDB as an intermediary
+* [Messaging.InMemory](Skidbladnir.Messaging.InMemory/README.md) - In-process messaging implementation for tests and single-process applications
