@@ -31,6 +31,8 @@
   </Folder>
   <Folder Name="/src/Messaging/">
     <Project Path="src/Messaging/Skidbladnir.Messaging.Abstractions/Skidbladnir.Messaging.Abstractions.csproj" />
+    <Project Path="src/Messaging/Skidbladnir.Messaging.InMemory/Skidbladnir.Messaging.InMemory.csproj" />
+    <Project Path="src/Messaging/Skidbladnir.Messaging.MongoDB/Skidbladnir.Messaging.MongoDB.csproj" />
     <Project Path="src/Messaging/Skidbladnir.Messaging.Redis/Skidbladnir.Messaging.Redis.csproj" />
   </Folder>
   <Folder Name="/src/Modules/">
@@ -55,6 +57,8 @@
     <Project Path="test/Skidbladnir.Caching.Distributed.MongoDB.Tests/Skidbladnir.Caching.Distributed.MongoDB.Tests.csproj" />
     <Project Path="test/Skidbladnir.DataProtection.MongoDb.IntegrationTests/Skidbladnir.DataProtection.MongoDb.IntegrationTests.csproj" />
     <Project Path="test/Skidbladnir.DataProtection.MongoDb.Tests/Skidbladnir.DataProtection.MongoDb.Tests.csproj" />
+    <Project Path="test/Skidbladnir.Messaging.InMemory.Tests/Skidbladnir.Messaging.InMemory.Tests.csproj" />
+    <Project Path="test/Skidbladnir.Messaging.MongoDB.Tests/Skidbladnir.Messaging.MongoDB.Tests.csproj" />
     <Project Path="test/Skidbladnir.Messaging.Redis.Tests/Skidbladnir.Messaging.Redis.Tests.csproj" />
     <Project Path="test/Skidbladnir.Modules.Tests/Skidbladnir.Modules.Tests.csproj" />
   </Folder>

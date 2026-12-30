@@ -35,4 +35,6 @@ The repository contains the following directions and libraries:
   - [Storage.S3](src/Storage/Skidbladnir.Storage.S3/README.md) - Implementing a file storage abstraction based on S3 protocol
 - [Messaging](src/Messaging/README.md) - Pub/Sub and Send/Receive abstraction
   - [Messaging.Redis](src/Messaging/Skidbladnir.Messaging.Redis/README.md) - Redis implementation Pub/Sub and Send/Receive message bus
+  - [Messaging.MongoDB](src/Messaging/Skidbladnir.Messaging.MongoDB/README.md) - MongoDB implementation Pub/Sub and Send/Receive message bus
+  - [Messaging.InMemory](src/Messaging/Skidbladnir.Messaging.InMemory/README.md) - In-process Pub/Sub and Send/Receive message bus
 - [Utilities](src/Utility/Skidbladnir.Utility.Common/README.md) - A set of utilities to simplify development
