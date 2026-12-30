@@ -20,6 +20,8 @@ The file storage subsystem is necessary to abstract from the implementation of a
 1. `Task<DownloadResult> DownloadFileAsync(string pathToFile, CancellationToken cancellationToken = default);` - download file from storage
 
 Paths are normalized before use, and local storage rejects paths that resolve outside the storage root.
+See [Examples](../../docs/Examples.md), the [Migration guide](../../docs/Migration-v2-to-v3.md#storage)
+and the [Storage samples](../../samples/Storage).
 
 ### Repository implementation
 

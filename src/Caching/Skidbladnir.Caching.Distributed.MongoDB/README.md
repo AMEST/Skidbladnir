@@ -22,7 +22,7 @@ Install-Package Skidbladnir.Caching.Distributed.MongoDB
 
 ### Using
 
-To use the distributed cache, you need execute extension method `AddMongoDistributedCache(string connectionString)` or `AddMongoDistributedCache(DistributedCacheMongoModuleConfiguration configuration)` on `IServiceCollection`:
+To use the distributed cache, register it directly with `AddMongoDistributedCache(string connectionString)` or `AddMongoDistributedCache(DistributedCacheMongoModuleConfiguration configuration)` on `IServiceCollection`, or use `DistributedCacheMongoModule` through `Skidbladnir.Modules`. Both paths are shown in [Examples](../../../docs/Examples.md#caching) and in the runnable [Caching sample](../../../samples/Caching/Skidbladnir.Caching.Sample/Program.cs).
 
 ##### Example add Distributed Cache in `Startup.cs`
 ```c#
@@ -88,6 +88,8 @@ await MongoDistributedCacheMigration.BackfillLegacyExpirationAsync(
 The backfill adds deadlines in batches and can be retried. It preserves the original
 expiration rules until each entry is read and leaves new entries alone. Set
 `CreateExpirationIndex = false` in the configuration if the TTL index is managed externally.
+See the [migration guide](../../../docs/Migration-v2-to-v3.md#caching) for the full v2 → v3
+upgrade checklist.
 
 ### Integration tests
 

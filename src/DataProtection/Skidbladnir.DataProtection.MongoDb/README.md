@@ -4,7 +4,7 @@
 
 ## MongoDB data protection implementation
 
-[![NuGet](https://img.shields.io/nuget/vpre/Skidbladnir.DataProtection.MongoDB.svg?label=Skidbladnir.DataProtection.MongoDB)](https://www.nuget.org/packages/Skidbladnir.DataProtection.MongoDB/absoluteLatest/)
+[![NuGet](https://img.shields.io/nuget/vpre/Skidbladnir.DataProtection.MongoDb.svg?label=Skidbladnir.DataProtection.MongoDb)](https://www.nuget.org/packages/Skidbladnir.DataProtection.MongoDb/absoluteLatest/)
 ![GitHub release (latest by date)](https://img.shields.io/github/v/release/amest/Skidbladnir)
 ![GitHub](https://img.shields.io/github/license/amest/Skidbladnir)
 
@@ -17,12 +17,12 @@ This library implements a Microsoft DataProtection abstraction using MongoDB as 
 For use you needed install packages:
 
 ```
-Install-Package Skidbladnir.DataProtection.MongoDB
+Install-Package Skidbladnir.DataProtection.MongoDb
 ```
 
 ### Using
 
-To use the data protection, you need enable data protection using extension method `PersistKeysToMongoDb(string connectionString, string collectionName = null)` on `IDataProtectionBuilder` or `AddDataProtectionMongoDb(string connectionString, string collectionName = null)` on `IServiceCollection`.
+To use the data protection, you need enable data protection using extension method `PersistKeysToMongoDb(string connectionString, string collectionName = null)` on `IDataProtectionBuilder` or `AddDataProtectionMongoDb(string connectionString, string collectionName = null)` on `IServiceCollection`. Both direct DI and module registration, plus a runnable sample, are linked from [Examples](../../../docs/Examples.md#data-protection); the [DataProtection sample](../../../samples/DataProtection/Skidbladnir.DataProtection.Sample/Program.cs) can be run with `dotnet run --project samples/DataProtection/Skidbladnir.DataProtection.Sample`.
 
 ##### Enable Data Protection MongoDb in `Startup.cs`
 
@@ -54,7 +54,7 @@ services.AddDataProtection()
 
 The application owns the supplied client. When you pass a connection string, the service provider owns the client and creates it on the first key read or write.
 
-The default collection is `dataProtection`. New documents use an ObjectId for `_id` and follow the BSON conventions in effect when the application first registers the Data Protection provider, as in v3. The repository also reads existing key and revocation documents with XML in `Key` or `key`.
+The default collection is `dataProtection`. New documents use an ObjectId for `_id` and follow the BSON conventions in effect when the application first registers the Data Protection provider, as in v3. The repository also reads existing key and revocation documents with XML in `Key` or `key`. See the [migration guide](../../../docs/Migration-v2-to-v3.md#data-protection) for v2 → v3 upgrade and rollback notes.
 
 ##### Register through Skidbladnir.Modules
 

@@ -27,6 +27,7 @@ or with configuration:
 services.AddRedisLock(new RedisLockModuleConfiguration
 {
     ConnectionString = "localhost:6379",
+    DefaultTimeout = TimeSpan.FromSeconds(30),
     LockExpiry = TimeSpan.FromSeconds(30),
     RetryTime = TimeSpan.FromMilliseconds(100),
     Database = 0,
@@ -48,7 +49,10 @@ Or inject `IDistributedLockService` directly:
 await using var @lock = await distributedLocks.AcquireLockAsync("resource");
 ```
 
-The default wait timeout is 30 seconds.
+The default wait timeout is 30 seconds and can be configured with `DefaultTimeout`. All acquisition
+methods accept a `CancellationToken`; use `TryAcquireLockAsync` to get `null` on timeout instead of
+`AcquireLockException`. See [Examples](../../../docs/Examples.md#locking) and the
+[migration guide](../../../docs/Migration-v2-to-v3.md#locking).
 
 #### Via Skidbladnir.Modules
 

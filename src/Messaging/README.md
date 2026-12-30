@@ -19,18 +19,46 @@ What does abstraction provide:
 
 ### Use scenarios
 
-There are three main tire use scenarios (Pus / Sub, Send / Receive, Request / Respone). Abstraction supports only two of the three scenarios.
+There are three main bus use scenarios (Pub/Sub, Send/Receive, Request/Response). Abstraction supports only two of the three scenarios.
 
 #### Supported scenarios
 
-* `Pub / Sub` - In this scenario, we also have an application / component that publishes messages on the bus, but there is an important difference, all subscribers will receive this message.
-* `Send / Receive` - In the bottom scenario, we have applications / components that simply send a message to the bus and no longer follow what happens to it and there are applications / components that receive these messages from the tire and process. It is important that a message taken from a tire is received by only one application / component, t.e. it will not be processed by everyone who listens to the tire, but only by one
+* `Pub / Sub` - all subscribers receive the published event.
+* `Send / Receive` - a command is processed by only one host; within that host all registered consumers of the message type are invoked. Failed commands are re-queued, so handlers should be idempotent.
 
 #### Unsupported scenarios
-* `Request / Response` - In this scenario, when sending a message to the bus, unlike previous scenarios, where there is no feedback on processing the message, here the client will wait for the result from the processor, but the handler will only have one as in (Send / Receive)
+
+* `Request / Response` - the caller waits for a result from a single handler. This is not implemented in v3; see the [Request/Response assessment](../../docs/Request-Response.md) for requirements, design options and a complexity estimate.
+
+### Registration
+
+Every bus supports both direct DI registration and `Skidbladnir.Modules`:
+
+```csharp
+// Direct registration (host starts/stops the bus automatically)
+builder.Services.AddRedisBus(configuration)
+    .AddConsumer<SampleConsumer>();
+```
+
+```csharp
+// Modular registration
+public sealed class StartupModule : RunnableModule
+{
+    public override Type[] DependsModules => new[] { typeof(RedisBusModule) };
+    public override void Configure(IServiceCollection services) =>
+        services.ConfigureConsumers().AddConsumer<SampleConsumer>();
+}
+```
+
+Do not register both paths for the same bus: the direct `Add...Bus` registers an `IHostedService`,
+while the module path is started by `ModuleRunner`. Without a host, call `StartRedisBus` /
+`StopRedisBus` (or the MongoDB/InMemory equivalents) manually.
+
+See [Examples](../../docs/Examples.md#messaging) and the
+[migration guide](../../docs/Migration-v2-to-v3.md#messaging) for v2 → v3 changes.
 
 ### Implementation
 
-* [Messaging.Redis](Skidbladnir.Messaging.Redis/README.md) - Module implementing messaging using Redis as an intermediary
-* [Messaging.MongoDB](Skidbladnir.Messaging.MongoDB/README.md) - Module implementing messaging using MongoDB as an intermediary
-* [Messaging.InMemory](Skidbladnir.Messaging.InMemory/README.md) - In-process messaging implementation for tests and single-process applications
+* [Messaging.Redis](Skidbladnir.Messaging.Redis/README.md) - Redis implementation of Pub/Sub and Send/Receive
+* [Messaging.MongoDB](Skidbladnir.Messaging.MongoDB/README.md) - MongoDB implementation of Pub/Sub and Send/Receive
+* [Messaging.InMemory](Skidbladnir.Messaging.InMemory/README.md) - In-process implementation for tests and single-process applications

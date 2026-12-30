@@ -99,7 +99,7 @@ builder.Services.AddRedisBus(redis)
 await builder.Build().RunAsync();
 ```
 
-The host starts the Redis subscriptions and command processing automatically. When using an `IServiceProvider` without a host, call `await provider.StartRedisBus()` after building it and `await provider.StopRedisBus()` before disposing it.
+The host starts the Redis subscriptions and command processing automatically. When using an `IServiceProvider` without a host, call `await provider.StartRedisBus()` after building it and `await provider.StopRedisBus()` before disposing it. Do not combine direct registration with `RedisBusModule` in the same application; see [Examples](../../../docs/Examples.md#messaging) and the [migration guide](../../../docs/Migration-v2-to-v3.md#messaging).
 
 #### Publish event
 At now, we can get `IMessageSender` from DI and publish event:

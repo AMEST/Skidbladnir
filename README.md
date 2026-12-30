@@ -42,3 +42,22 @@ The repository contains the following directions and libraries:
   - [Messaging.MongoDB](src/Messaging/Skidbladnir.Messaging.MongoDB/README.md) - MongoDB implementation Pub/Sub and Send/Receive message bus
   - [Messaging.InMemory](src/Messaging/Skidbladnir.Messaging.InMemory/README.md) - In-process Pub/Sub and Send/Receive message bus
 - [Utilities](src/Utility/Skidbladnir.Utility.Common/README.md) - A set of utilities to simplify development
+
+## Documentation and examples
+
+- [Migration guide v2 → v3](docs/Migration-v2-to-v3.md) — breaking changes, requirements and
+  step-by-step upgrade instructions.
+- [Examples](docs/Examples.md) — direct DI and `Skidbladnir.Modules` registration for Locking,
+  Caching, Data Protection and Messaging.
+- [Request / Response assessment](docs/Request-Response.md) — design notes and complexity estimate.
+- [CHANGELOG](CHANGELOG.md) — release history and breaking changes.
+
+Runnable samples are in [`samples/`](samples):
+
+- [Locking](samples/Locking/Skidbladnir.Locking.Sample/Program.cs)
+- [Caching](samples/Caching/Skidbladnir.Caching.Sample/Program.cs)
+- [DataProtection](samples/DataProtection/Skidbladnir.DataProtection.Sample/Program.cs)
+- [Messaging](samples/Messaging/Skidbladnir.Messaging.Redis.Sample/Program.cs)
+- [Modules](samples/Modules/Skidbladnir.Modules.Sample/Program.cs)
+- [Repository](samples/Repository/Skidbkadnir.Repository.EntityFrameworkCore.Sample/Program.cs)
+- [Storage](samples/Storage)

@@ -30,6 +30,7 @@ services.AddMongoDbLock(new MongoDbLockModuleConfiguration
 {
     ConnectionString = "mongodb://localhost:27017/app",
     CollectionName = "locks",
+    DefaultTimeout = TimeSpan.FromSeconds(30),
     LockExpiry = TimeSpan.FromSeconds(30),
     RetryDelay = TimeSpan.FromMilliseconds(100)
 });
@@ -49,10 +50,15 @@ Or inject `IDistributedLockService` directly:
 await using var @lock = await distributedLocks.AcquireLockAsync("resource");
 ```
 
-The default wait timeout is 30 seconds. Lock documents contain an `_id` equal to the lock key and
-an absolute UTC expiry; create the MongoDB client lazily is handled by the service. You may add a
-TTL index on `ExpiresAtUtc` to remove abandoned documents faster, but it is not required because
-expired locks are overwritten on the next acquisition.
+The default wait timeout is 30 seconds and can be configured with `DefaultTimeout`. All acquisition
+methods accept a `CancellationToken`; use `TryAcquireLockAsync` to get `null` on timeout instead of
+`AcquireLockException`. See [Examples](../../../docs/Examples.md#locking) and the
+[migration guide](../../../docs/Migration-v2-to-v3.md#locking).
+
+Lock documents contain an `_id` equal to the lock key and an absolute UTC expiry. The MongoDB
+client is created lazily by the service. You may add a TTL index on `ExpiresAtUtc` to remove
+abandoned documents faster, but it is not required because expired locks are overwritten on the
+next acquisition.
 
 #### Via Skidbladnir.Modules
 

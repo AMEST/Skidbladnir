@@ -79,7 +79,9 @@ await builder.Build().RunAsync();
 ```
 
 When using an `IServiceProvider` without a host, call `await provider.StartInMemoryBus()` after building it
-and `await provider.StopInMemoryBus()` before disposing it.
+and `await provider.StopInMemoryBus()` before disposing it. Do not combine direct registration with
+`InMemoryBusModule` in the same application; see [Examples](../../../docs/Examples.md#messaging) and
+the [migration guide](../../../docs/Migration-v2-to-v3.md#messaging).
 
 ### Configuration
 

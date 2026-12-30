@@ -29,4 +29,18 @@ ILockService locks = provider.GetRequiredService<ILockService>();
 await using var localLock = await locks.AcquireLockAsync("local-resource", LockScope.InMemory);
 await using var distributedLock = await locks.AcquireLockAsync("shared-resource", LockScope.Distributed,
     TimeSpan.FromSeconds(10));
+
+// Returns null instead of throwing when the timeout expires.
+var optionalLock = await locks.TryAcquireLockAsync("shared-resource", LockScope.Distributed,
+    TimeSpan.FromMilliseconds(100));
 ```
+
+All acquisition methods accept a `CancellationToken`. See [Examples](../../docs/Examples.md#locking)
+for direct DI and `Skidbladnir.Modules` registration side by side, and run the
+[Locking sample](../../samples/Locking/Skidbladnir.Locking.Sample/Program.cs). The
+[migration guide](../../docs/Migration-v2-to-v3.md#locking) covers v2 → v3 changes.
+
+### Registration paths
+
+- Direct: `AddInMemoryLockService`, `AddRedisLock`, `AddMongoDbLock`
+- Modules: `RedisLockModule`, `MongoDbLockModule` with their configuration classes

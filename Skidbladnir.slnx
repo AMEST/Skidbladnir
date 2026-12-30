@@ -1,5 +1,14 @@
 <Solution>
   <Folder Name="/samples/" />
+  <Folder Name="/samples/Caching/">
+    <Project Path="samples/Caching/Skidbladnir.Caching.Sample/Skidbladnir.Caching.Sample.csproj" />
+  </Folder>
+  <Folder Name="/samples/DataProtection/">
+    <Project Path="samples/DataProtection/Skidbladnir.DataProtection.Sample/Skidbladnir.DataProtection.Sample.csproj" />
+  </Folder>
+  <Folder Name="/samples/Locking/">
+    <Project Path="samples/Locking/Skidbladnir.Locking.Sample/Skidbladnir.Locking.Sample.csproj" />
+  </Folder>
   <Folder Name="/samples/Messaging/">
     <Project Path="samples/Messaging/Skidbladnir.Messaging.Redis.Sample/Skidbladnir.Messaging.Redis.Sample.csproj" Type="fae04ec0-301f-11d3-bf4b-00c04f79efbd" />
   </Folder>

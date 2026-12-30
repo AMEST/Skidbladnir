@@ -94,7 +94,9 @@ await builder.Build().RunAsync();
 
 The host starts the event subscriptions and command processing automatically. When using an
 `IServiceProvider` without a host, call `await provider.StartMongoDbBus()` after building it and
-`await provider.StopMongoDbBus()` before disposing it.
+`await provider.StopMongoDbBus()` before disposing it. Do not combine direct registration with
+`MongoDbBusModule` in the same application; see [Examples](../../../docs/Examples.md#messaging) and
+the [migration guide](../../../docs/Migration-v2-to-v3.md#messaging).
 
 ### Integration tests
 
