@@ -1,4 +1,5 @@
 ﻿using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Skidbladnir.Storage.Abstractions
@@ -11,45 +12,46 @@ namespace Skidbladnir.Storage.Abstractions
         /// <summary>
         /// Get all files in path
         /// </summary>
-        Task<FileInfo[]> GetFilesAsync(string path);
+        Task<FileInfo[]> GetFilesAsync(string path, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Get file info by path
         /// </summary>
-        Task<FileInfo> GetFileAsync(string pathToFile);
+        Task<FileInfo> GetFileAsync(string pathToFile, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Copy file
         /// </summary>
-        Task CopyAsync(string srcPath, string destPath);
+        Task CopyAsync(string srcPath, string destPath, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Move file
         /// </summary>
-        Task MoveAsync(string srcPath, string destPath);
+        Task MoveAsync(string srcPath, string destPath, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Delete file
         /// </summary>
-        Task DeleteAsync(string pathToFile);
+        Task DeleteAsync(string pathToFile, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Check file exist
+        /// Check file exists
         /// </summary>
-        Task<bool> Exist(string path);
+        Task<bool> ExistsAsync(string path, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Upload file
         /// </summary>
         Task<FileInfo> UploadFileAsync(
             Stream stream,
-            string pathToFile
+            string pathToFile,
+            CancellationToken cancellationToken = default
         );
 
         /// <summary>
         /// Download file
         /// </summary>
-        Task<DownloadResult> DownloadFileAsync(string pathToFile);
+        Task<DownloadResult> DownloadFileAsync(string pathToFile, CancellationToken cancellationToken = default);
     }
 
     public interface IStorage<TStorageInfo> : IStorage where TStorageInfo : IStorageInfo

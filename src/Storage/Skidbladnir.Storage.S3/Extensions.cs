@@ -1,6 +1,9 @@
 using System;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 using Skidbladnir.Storage.Abstractions;
+
+[assembly: InternalsVisibleTo("Skidbladnir.Storage.Tests")]
 
 namespace Skidbladnir.Storage.S3
 {
@@ -33,10 +36,8 @@ namespace Skidbladnir.Storage.S3
             if (string.IsNullOrWhiteSpace(path))
                 return "";
 
-            var normalizedPath = path.Replace("\\", "/").Replace("//", "/");
-            return path.StartsWith("/")
-                ? normalizedPath.Substring(1)
-                : normalizedPath;
+            return string.Join("/",
+                path.Replace("\\", "/").Split('/', StringSplitOptions.RemoveEmptyEntries));
         }
     }
 }

@@ -69,5 +69,9 @@
     <Project Path="test/Skidbladnir.Messaging.MongoDB.Tests/Skidbladnir.Messaging.MongoDB.Tests.csproj" />
     <Project Path="test/Skidbladnir.Messaging.Redis.Tests/Skidbladnir.Messaging.Redis.Tests.csproj" />
     <Project Path="test/Skidbladnir.Modules.Tests/Skidbladnir.Modules.Tests.csproj" />
+    <Project Path="test/Skidbladnir.Repository.EntityFrameworkCore.Tests/Skidbladnir.Repository.EntityFrameworkCore.Tests.csproj" />
+    <Project Path="test/Skidbladnir.Repository.MongoDB.Tests/Skidbladnir.Repository.MongoDB.Tests.csproj" />
+    <Project Path="test/Skidbladnir.Storage.Tests/Skidbladnir.Storage.Tests.csproj" />
+    <Project Path="test/Skidbladnir.Utility.Common.Tests/Skidbladnir.Utility.Common.Tests.csproj" />
   </Folder>
 </Solution>

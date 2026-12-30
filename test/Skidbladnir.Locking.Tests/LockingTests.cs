@@ -14,7 +14,7 @@ namespace Skidbladnir.Locking.Tests
             await using var service = new InMemoryLockService();
             var first = await service.AcquireLockAsync("key");
 
-            await Assert.ThrowsAsync<AquireLockException>(
+            await Assert.ThrowsAsync<AcquireLockException>(
                 () => service.AcquireLockAsync("key", TimeSpan.FromMilliseconds(50)));
             Assert.False(first.IsReleased);
 
@@ -64,6 +64,39 @@ namespace Skidbladnir.Locking.Tests
             await using var acquired = await waiter.WaitAsync(
                 TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             Assert.False(acquired.IsReleased);
+        }
+
+        [Fact]
+        public async Task TryAcquireReturnsNullAfterTimeout()
+        {
+            await using var service = new InMemoryLockService();
+            await using var first = await service.AcquireLockAsync("key");
+
+            var result = await service.TryAcquireLockAsync("key", TimeSpan.FromMilliseconds(50));
+
+            Assert.Null(result);
+        }
+
+        [Fact]
+        public async Task AcquireLockHonorsCancellationToken()
+        {
+            await using var service = new InMemoryLockService();
+            await using var first = await service.AcquireLockAsync("key");
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => service.AcquireLockAsync("key", Timeout.InfiniteTimeSpan, cancellation.Token));
+        }
+
+        [Fact]
+        public async Task InMemoryLockUsesConfiguredDefaultTimeout()
+        {
+            await using var service = new InMemoryLockService(TimeSpan.FromMilliseconds(50));
+            await using var first = await service.AcquireLockAsync("key");
+
+            var started = DateTime.UtcNow;
+            await Assert.ThrowsAsync<AcquireLockException>(() => service.AcquireLockAsync("key"));
+            Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(5));
         }
 
         [Fact]
@@ -124,17 +157,43 @@ namespace Skidbladnir.Locking.Tests
                 () => service.AcquireLockAsync("key", (LockScope)42));
         }
 
+        [Fact]
+        public async Task DefaultLockServiceForwardsTryAcquireAndCancellationToken()
+        {
+            var inMemory = new StubInMemoryLockService();
+            var service = new DefaultLockService(inMemory);
+            using var cts = new CancellationTokenSource();
+
+            await using var @lock = await service.TryAcquireLockAsync("key", LockScope.InMemory,
+                TimeSpan.FromSeconds(3), cts.Token);
+
+            Assert.NotNull(@lock);
+            Assert.Equal("key", inMemory.Key);
+            Assert.Equal(TimeSpan.FromSeconds(3), inMemory.Timeout);
+            Assert.Equal(cts.Token, inMemory.CancellationToken);
+        }
+
         private sealed class StubInMemoryLockService : IInMemoryLockService
         {
             public string Key { get; private set; }
 
             public TimeSpan? Timeout { get; private set; }
 
-            public Task<LockObject> AcquireLockAsync(string key, TimeSpan? timeout = null)
+            public CancellationToken CancellationToken { get; private set; }
+
+            public Task<LockObject> AcquireLockAsync(string key, TimeSpan? timeout = null,
+                CancellationToken cancellationToken = default)
             {
                 Key = key;
                 Timeout = timeout;
+                CancellationToken = cancellationToken;
                 return Task.FromResult(new LockObject());
+            }
+
+            public Task<LockObject> TryAcquireLockAsync(string key, TimeSpan? timeout = null,
+                CancellationToken cancellationToken = default)
+            {
+                return AcquireLockAsync(key, timeout, cancellationToken);
             }
         }
 
@@ -144,11 +203,18 @@ namespace Skidbladnir.Locking.Tests
 
             public TimeSpan? Timeout { get; private set; }
 
-            public Task<LockObject> AcquireLockAsync(string key, TimeSpan? timeout = null)
+            public Task<LockObject> AcquireLockAsync(string key, TimeSpan? timeout = null,
+                CancellationToken cancellationToken = default)
             {
                 Key = key;
                 Timeout = timeout;
                 return Task.FromResult(new LockObject());
+            }
+
+            public Task<LockObject> TryAcquireLockAsync(string key, TimeSpan? timeout = null,
+                CancellationToken cancellationToken = default)
+            {
+                return AcquireLockAsync(key, timeout, cancellationToken);
             }
         }
     }

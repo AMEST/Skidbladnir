@@ -15,7 +15,7 @@ Base contracts, models and the default implementations:
 - `InMemoryLockService` - `IInMemoryLockService` implementation based on semaphores with periodic cleanup
 - `LockObject` - acquired lock, released by `Dispose`, `DisposeAsync` or `Release`
 - `LockScope` - `InMemory` or `Distributed`
-- `AquireLockException` - thrown when the lock cannot be acquired within the timeout
+- `AcquireLockException` - thrown when the lock cannot be acquired within the timeout
 
 ### Install
 
@@ -61,5 +61,7 @@ public class MyService
 }
 ```
 
-The default acquisition timeout is 30 seconds. If the implementation for the requested scope is not
+The default acquisition timeout is 30 seconds and can be configured per implementation. Acquisition
+methods accept a `CancellationToken`, and `TryAcquireLockAsync` returns `null` when the timeout expires
+instead of throwing `AcquireLockException`. If the implementation for the requested scope is not
 registered, `DefaultLockService` throws `InvalidOperationException`.

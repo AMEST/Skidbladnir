@@ -15,6 +15,7 @@ namespace Skidbladnir.Locking.Abstractions
         private static readonly TimeSpan ClearLocksTimerPeriod = TimeSpan.FromMinutes(5);
 
         private readonly object _sync = new();
+        private readonly TimeSpan _defaultTimeout;
         private readonly Dictionary<string, LockEntry> _locks = new(StringComparer.Ordinal);
         private readonly PeriodicTimer _clearLocksTimer;
         private readonly CancellationTokenSource _clearLocksCts = new();
@@ -22,19 +23,33 @@ namespace Skidbladnir.Locking.Abstractions
         private int _disposed;
 
         /// <summary>
-        ///     Creates an instance of <see cref="InMemoryLockService" />.
+        ///     Creates an instance of <see cref="InMemoryLockService" /> with the default 30 second timeout.
         /// </summary>
-        public InMemoryLockService()
+        public InMemoryLockService() : this(DefaultTimeout)
         {
+        }
+
+        /// <summary>
+        ///     Creates an instance of <see cref="InMemoryLockService" /> with the specified default timeout.
+        /// </summary>
+        public InMemoryLockService(TimeSpan defaultTimeout)
+        {
+            if (defaultTimeout < TimeSpan.Zero && defaultTimeout != Timeout.InfiniteTimeSpan)
+                throw new ArgumentOutOfRangeException(nameof(defaultTimeout), defaultTimeout,
+                    "Timeout cannot be negative");
+
+            _defaultTimeout = defaultTimeout;
             _clearLocksTimer = new PeriodicTimer(ClearLocksTimerPeriod);
             _clearLocksTask = RunTimer();
         }
 
         /// <inheritdoc />
-        public async Task<LockObject> AcquireLockAsync(string key, TimeSpan? timeout = null)
+        public async Task<LockObject> AcquireLockAsync(string key, TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(key);
-            var waitTimeout = timeout ?? DefaultTimeout;
+            cancellationToken.ThrowIfCancellationRequested();
+            var waitTimeout = timeout ?? _defaultTimeout;
             if (waitTimeout < TimeSpan.Zero && waitTimeout != Timeout.InfiniteTimeSpan)
                 throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "Timeout cannot be negative");
 
@@ -53,15 +68,24 @@ namespace Skidbladnir.Locking.Abstractions
                 entry.References++;
             }
 
-            using var timeoutToken = new CancellationTokenSource(waitTimeout);
             try
             {
-                await entry.Semaphore.WaitAsync(timeoutToken.Token).ConfigureAwait(false);
+                using var timeoutToken = new CancellationTokenSource();
+                if (waitTimeout != Timeout.InfiniteTimeSpan)
+                    timeoutToken.CancelAfter(waitTimeout);
+                using var linkedToken = CancellationTokenSource.CreateLinkedTokenSource(timeoutToken.Token,
+                    cancellationToken);
+                await entry.Semaphore.WaitAsync(linkedToken.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                ReleaseReference(entry);
+                throw;
             }
             catch (OperationCanceledException e)
             {
                 ReleaseReference(entry);
-                throw new AquireLockException(
+                throw new AcquireLockException(
                     $"Ошибка получения блокировки на ресурс `{key}`. Время ожидания блокировки истекло", e);
             }
             catch
@@ -73,6 +97,20 @@ namespace Skidbladnir.Locking.Abstractions
             var lockObject = new LockObject();
             lockObject.ReleaseToken.Register(() => ReleaseEntry(entry));
             return lockObject;
+        }
+
+        /// <inheritdoc />
+        public async Task<LockObject> TryAcquireLockAsync(string key, TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                return await AcquireLockAsync(key, timeout, cancellationToken).ConfigureAwait(false);
+            }
+            catch (AcquireLockException)
+            {
+                return null;
+            }
         }
 
         /// <inheritdoc />

@@ -35,7 +35,7 @@ namespace Skidbladnir.Locking.Redis.Tests
             var firstLock = await first.AcquireLockAsync(key, LockScope.Distributed, TimeSpan.FromSeconds(5));
             try
             {
-                await Assert.ThrowsAsync<AquireLockException>(
+                await Assert.ThrowsAsync<AcquireLockException>(
                     () => second.AcquireLockAsync(key, LockScope.Distributed, TimeSpan.FromMilliseconds(200)));
             }
             finally

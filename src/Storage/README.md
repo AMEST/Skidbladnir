@@ -10,14 +10,16 @@ The file storage subsystem is necessary to abstract from the implementation of a
 
 ### IStorage abstraction methods
 
-1. `Task<FileInfo[]> GetFilesAsync(string path);` - get all file from path in storage
-1. `Task<FileInfo> GetFileAsync(string pathToFile);` - get info about file in storage
-1. `Task CopyAsync(string srcPath, string destPath);` - copy file in storage
-1. `Task MoveAsync(string srcPath, string destPath);` - move file in storage
-1. `Task DeleteAsync(string pathToFile);` - delete file from storage
-1. `Task<bool> Exist(string path);` - check exist file in storage
-1. `Task<FileInfo> UploadFileAsync(Stream stream,string pathToFile);` - Upload file to storage
-1. `Task<DownloadResult> DownloadFileAsync(string pathToFile);` - download file from storage
+1. `Task<FileInfo[]> GetFilesAsync(string path, CancellationToken cancellationToken = default);` - get all files from path in storage
+1. `Task<FileInfo> GetFileAsync(string pathToFile, CancellationToken cancellationToken = default);` - get info about file in storage
+1. `Task CopyAsync(string srcPath, string destPath, CancellationToken cancellationToken = default);` - copy file in storage
+1. `Task MoveAsync(string srcPath, string destPath, CancellationToken cancellationToken = default);` - move file in storage
+1. `Task DeleteAsync(string pathToFile, CancellationToken cancellationToken = default);` - delete file from storage
+1. `Task<bool> ExistsAsync(string path, CancellationToken cancellationToken = default);` - check if file exists in storage
+1. `Task<FileInfo> UploadFileAsync(Stream stream, string pathToFile, CancellationToken cancellationToken = default);` - upload file to storage
+1. `Task<DownloadResult> DownloadFileAsync(string pathToFile, CancellationToken cancellationToken = default);` - download file from storage
+
+Paths are normalized before use, and local storage rejects paths that resolve outside the storage root.
 
 ### Repository implementation
 

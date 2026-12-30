@@ -1,13 +1,17 @@
 ﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Skidbladnir.Modules
 {
     public abstract class BackgroundModule : RunnableModule
     {
+        private readonly object _sync = new();
         private Task _executingTask;
-        private readonly CancellationTokenSource _stoppingTokenSource = new CancellationTokenSource();
+        private CancellationTokenSource _stoppingTokenSource;
 
         /// <summary>
         /// The method that starts and continues in the background
@@ -16,26 +20,59 @@ namespace Skidbladnir.Modules
 
         public override Task StartAsync(IServiceProvider provider, CancellationToken cancellationToken = default)
         {
-            _executingTask = ExecuteAsync(provider, _stoppingTokenSource.Token);
+            lock (_sync)
+            {
+                if (_executingTask != null && !_executingTask.IsCompleted)
+                    throw new InvalidOperationException($"Background module {GetType().Name} is already running");
 
-            if (_executingTask.IsCompleted)
-                return _executingTask;
-
-            return Task.CompletedTask;
+                _stoppingTokenSource?.Dispose();
+                _stoppingTokenSource = new CancellationTokenSource();
+                var token = _stoppingTokenSource.Token;
+                _executingTask = RunAsync(provider, token);
+                return _executingTask.IsCompleted ? _executingTask : Task.CompletedTask;
+            }
         }
 
         public override async Task StopAsync(CancellationToken cancellationToken = default)
         {
-            if (_executingTask == null)
+            Task task;
+            CancellationTokenSource cts;
+            lock (_sync)
+            {
+                task = _executingTask;
+                cts = _stoppingTokenSource;
+                _executingTask = null;
+                _stoppingTokenSource = null;
+            }
+
+            if (cts == null)
                 return;
 
             try
             {
-                _stoppingTokenSource.Cancel();
+                cts.Cancel();
+                if (task != null)
+                    await Task.WhenAny(task, Task.Delay(Timeout.Infinite, cancellationToken)).ConfigureAwait(false);
             }
             finally
             {
-                await Task.WhenAny(_executingTask, Task.Delay(Timeout.Infinite, cancellationToken));
+                cts.Dispose();
+            }
+        }
+
+        private async Task RunAsync(IServiceProvider provider, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await ExecuteAsync(provider, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+            }
+            catch (Exception e)
+            {
+                var logger = provider?.GetService<ILoggerFactory>()?.CreateLogger(GetType()) ?? NullLogger.Instance;
+                logger.LogError(e, "Background module {Module} failed", GetType());
             }
         }
     }

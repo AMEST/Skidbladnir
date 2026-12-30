@@ -12,6 +12,11 @@ namespace Skidbladnir.Locking.Redis
         public string ConnectionString { get; set; }
 
         /// <summary>
+        ///     Default maximum time to wait for a lock when no timeout is passed to the lock method.
+        /// </summary>
+        public TimeSpan DefaultTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+        /// <summary>
         ///     Lease time of the lock. Acquired RedLocks are extended automatically while alive.
         /// </summary>
         public TimeSpan LockExpiry { get; set; } = TimeSpan.FromSeconds(30);
@@ -35,6 +40,9 @@ namespace Skidbladnir.Locking.Redis
         {
             if (string.IsNullOrWhiteSpace(ConnectionString))
                 throw new ArgumentException("A Redis connection string is required.", nameof(ConnectionString));
+            if (DefaultTimeout < TimeSpan.Zero && DefaultTimeout != System.Threading.Timeout.InfiniteTimeSpan)
+                throw new ArgumentOutOfRangeException(nameof(DefaultTimeout), DefaultTimeout,
+                    "Default timeout cannot be negative");
             if (LockExpiry <= TimeSpan.Zero)
                 throw new ArgumentOutOfRangeException(nameof(LockExpiry), LockExpiry, "Lock expiry must be positive");
             if (RetryTime <= TimeSpan.Zero)

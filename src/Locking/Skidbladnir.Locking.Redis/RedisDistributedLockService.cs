@@ -16,8 +16,6 @@ namespace Skidbladnir.Locking.Redis
     /// </summary>
     public class RedisDistributedLockService : IDistributedLockService, IAsyncDisposable, IDisposable
     {
-        private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
-
         private readonly RedisLockModuleConfiguration _configuration;
         private readonly ILoggerFactory _loggerFactory;
         private readonly SemaphoreSlim _initLock = new(1, 1);
@@ -39,28 +37,37 @@ namespace Skidbladnir.Locking.Redis
         }
 
         /// <inheritdoc />
-        public async Task<LockObject> AcquireLockAsync(string key, TimeSpan? timeout = null)
+        public async Task<LockObject> AcquireLockAsync(string key, TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(key);
+            cancellationToken.ThrowIfCancellationRequested();
             if (Volatile.Read(ref _disposed) != 0)
                 throw new ObjectDisposedException(nameof(RedisDistributedLockService));
 
-            var waitTimeout = timeout ?? DefaultTimeout;
+            var waitTimeout = timeout ?? _configuration.DefaultTimeout;
             if (waitTimeout < TimeSpan.Zero && waitTimeout != Timeout.InfiniteTimeSpan)
                 throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "Timeout cannot be negative");
 
             var waitTime = waitTimeout == Timeout.InfiniteTimeSpan ? TimeSpan.MaxValue : waitTimeout;
-            var factory = await GetFactoryAsync().ConfigureAwait(false);
+            var factory = await GetFactoryAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             var redLock = await factory.CreateLockAsync(
                 key,
                 _configuration.LockExpiry,
                 waitTime,
                 _configuration.RetryTime).ConfigureAwait(false);
 
+            if (cancellationToken.IsCancellationRequested)
+            {
+                redLock.Dispose();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             if (!redLock.IsAcquired)
             {
                 redLock.Dispose();
-                throw new AquireLockException(
+                throw new AcquireLockException(
                     $"Ошибка получения блокировки на ресурс `{key}`. Время ожидания блокировки истекло");
             }
 
@@ -77,6 +84,20 @@ namespace Skidbladnir.Locking.Redis
                 }
             });
             return lockObject;
+        }
+
+        /// <inheritdoc />
+        public async Task<LockObject> TryAcquireLockAsync(string key, TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                return await AcquireLockAsync(key, timeout, cancellationToken).ConfigureAwait(false);
+            }
+            catch (AcquireLockException)
+            {
+                return null;
+            }
         }
 
         /// <inheritdoc />
@@ -106,14 +127,15 @@ namespace Skidbladnir.Locking.Redis
             DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
 
-        private async Task<RedLockFactory> GetFactoryAsync()
+        private async Task<RedLockFactory> GetFactoryAsync(CancellationToken cancellationToken = default)
         {
             if (_factory != null)
                 return _factory;
 
-            await _initLock.WaitAsync().ConfigureAwait(false);
+            await _initLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (Volatile.Read(ref _disposed) != 0)
                     throw new ObjectDisposedException(nameof(RedisDistributedLockService));
                 if (_factory != null)
@@ -123,6 +145,7 @@ namespace Skidbladnir.Locking.Redis
                 RedLockFactory factory = null;
                 try
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     multiplexer = await ConnectionMultiplexer.ConnectAsync(_configuration.ConnectionString)
                         .ConfigureAwait(false);
                     var redLockMultiplexer = new RedLockMultiplexer(multiplexer)

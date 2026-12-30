@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Skidbladnir.Locking.Abstractions
@@ -28,34 +29,74 @@ namespace Skidbladnir.Locking.Abstractions
         public Task<LockObject> AcquireLockAsync(
             string key,
             LockScope scope = LockScope.InMemory,
-            TimeSpan? timeout = null)
+            TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(key);
 
             return scope switch
             {
-                LockScope.InMemory => AcquireInMemoryLockAsync(key, timeout),
-                LockScope.Distributed => AcquireDistributedLockAsync(key, timeout),
+                LockScope.InMemory => AcquireInMemoryLockAsync(key, timeout, cancellationToken),
+                LockScope.Distributed => AcquireDistributedLockAsync(key, timeout, cancellationToken),
                 _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, "Unknown lock scope")
             };
         }
 
-        private Task<LockObject> AcquireInMemoryLockAsync(string key, TimeSpan? timeout)
+        /// <inheritdoc />
+        public Task<LockObject> TryAcquireLockAsync(
+            string key,
+            LockScope scope = LockScope.InMemory,
+            TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(key);
+
+            return scope switch
+            {
+                LockScope.InMemory => TryAcquireInMemoryLockAsync(key, timeout, cancellationToken),
+                LockScope.Distributed => TryAcquireDistributedLockAsync(key, timeout, cancellationToken),
+                _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, "Unknown lock scope")
+            };
+        }
+
+        private Task<LockObject> AcquireInMemoryLockAsync(string key, TimeSpan? timeout,
+            CancellationToken cancellationToken)
         {
             if (_inMemoryLockService == null)
                 throw new InvalidOperationException(
                     $"No implementation of {nameof(IInMemoryLockService)} is registered");
 
-            return _inMemoryLockService.AcquireLockAsync(key, timeout);
+            return _inMemoryLockService.AcquireLockAsync(key, timeout, cancellationToken);
         }
 
-        private Task<LockObject> AcquireDistributedLockAsync(string key, TimeSpan? timeout)
+        private Task<LockObject> AcquireDistributedLockAsync(string key, TimeSpan? timeout,
+            CancellationToken cancellationToken)
         {
             if (_distributedLockService == null)
                 throw new InvalidOperationException(
                     $"No implementation of {nameof(IDistributedLockService)} is registered");
 
-            return _distributedLockService.AcquireLockAsync(key, timeout);
+            return _distributedLockService.AcquireLockAsync(key, timeout, cancellationToken);
+        }
+
+        private Task<LockObject> TryAcquireInMemoryLockAsync(string key, TimeSpan? timeout,
+            CancellationToken cancellationToken)
+        {
+            if (_inMemoryLockService == null)
+                throw new InvalidOperationException(
+                    $"No implementation of {nameof(IInMemoryLockService)} is registered");
+
+            return _inMemoryLockService.TryAcquireLockAsync(key, timeout, cancellationToken);
+        }
+
+        private Task<LockObject> TryAcquireDistributedLockAsync(string key, TimeSpan? timeout,
+            CancellationToken cancellationToken)
+        {
+            if (_distributedLockService == null)
+                throw new InvalidOperationException(
+                    $"No implementation of {nameof(IDistributedLockService)} is registered");
+
+            return _distributedLockService.TryAcquireLockAsync(key, timeout, cancellationToken);
         }
     }
 }

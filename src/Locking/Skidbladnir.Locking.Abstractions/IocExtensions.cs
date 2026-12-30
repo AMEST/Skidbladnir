@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -9,10 +10,23 @@ namespace Skidbladnir.Locking.Abstractions
         /// <summary>
         ///     Registers the in-memory lock service and the universal <see cref="ILockService" />.
         /// </summary>
-        public static IServiceCollection AddInMemoryLockService(this IServiceCollection services)
+        public static IServiceCollection AddInMemoryLockService(this IServiceCollection services,
+            TimeSpan? defaultTimeout = null)
         {
             ArgumentNullException.ThrowIfNull(services);
-            services.TryAddSingleton<IInMemoryLockService, InMemoryLockService>();
+            if (defaultTimeout.HasValue)
+            {
+                var timeout = defaultTimeout.Value;
+                if (timeout < TimeSpan.Zero && timeout != Timeout.InfiniteTimeSpan)
+                    throw new ArgumentOutOfRangeException(nameof(defaultTimeout), timeout,
+                        "Timeout cannot be negative");
+                services.TryAddSingleton<IInMemoryLockService>(_ => new InMemoryLockService(timeout));
+            }
+            else
+            {
+                services.TryAddSingleton<IInMemoryLockService, InMemoryLockService>();
+            }
+
             return services.AddDefaultLockService();
         }
 

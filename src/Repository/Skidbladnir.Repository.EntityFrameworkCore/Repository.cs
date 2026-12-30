@@ -9,9 +9,9 @@ using Skidbladnir.Repository.Abstractions;
 
 namespace Skidbladnir.Repository.EntityFrameworkCore
 {
-    public class Repository<TDbContext, TEntity> : IRepository<TEntity>
+    public class Repository<TDbContext, TEntity, TId> : IRepository<TEntity>
         where TDbContext : DbContext
-        where TEntity : class, IHasId<int>
+        where TEntity : class, IHasId<TId>
     {
         private readonly TDbContext _context;
         private DbSet<TEntity> _entities;
@@ -37,15 +37,17 @@ namespace Skidbladnir.Repository.EntityFrameworkCore
             ArgumentNullException.ThrowIfNull(objs);
 
             var entitiesList = objs as IList<TEntity> ?? objs.ToList();
-            
+
             if (entitiesList.Count == 0) return;
-            
+
             await Entities.AddRangeAsync(entitiesList, cancellationToken);
             await _context.SaveChangesAsync(cancellationToken);
         }
 
         public async Task Update(TEntity obj, CancellationToken cancellationToken = default)
         {
+            ArgumentNullException.ThrowIfNull(obj);
+
             Entities.Update(obj);
             await _context.SaveChangesAsync(cancellationToken)
                 .ConfigureAwait(false);
@@ -53,6 +55,8 @@ namespace Skidbladnir.Repository.EntityFrameworkCore
 
         public async Task Delete(TEntity obj, CancellationToken cancellationToken = default)
         {
+            ArgumentNullException.ThrowIfNull(obj);
+
             Entities.Remove(obj);
             await _context.SaveChangesAsync(cancellationToken)
                 .ConfigureAwait(false);
@@ -60,8 +64,10 @@ namespace Skidbladnir.Repository.EntityFrameworkCore
 
         public async Task DeleteAll(IEnumerable<TEntity> objs, CancellationToken cancellationToken = default)
         {
+            ArgumentNullException.ThrowIfNull(objs);
+
             var entitiesList = objs as IList<TEntity> ?? objs.ToList();
-            
+
             if (entitiesList.Count == 0) return;
 
             Entities.RemoveRange(entitiesList);
@@ -71,15 +77,28 @@ namespace Skidbladnir.Repository.EntityFrameworkCore
 
         public async Task DeleteAll(Expression<Func<TEntity, bool>> filter, CancellationToken cancellationToken = default)
         {
-            var items = await EntityFrameworkQueryableExtensions.ToListAsync(Entities.Where(filter), cancellationToken)
-                .ConfigureAwait(false);
-            await DeleteAll(items, cancellationToken).ConfigureAwait(false);
+            ArgumentNullException.ThrowIfNull(filter);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            await Entities.Where(filter).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
         public IQueryable<TEntity> GetAll()
         {
             return Entities;
+        }
+    }
+
+    /// <summary>
+    ///     Compatibility repository for entities with an integer identifier.
+    /// </summary>
+    public class Repository<TDbContext, TEntity> : Repository<TDbContext, TEntity, int>
+        where TDbContext : DbContext
+        where TEntity : class, IHasId<int>
+    {
+        public Repository(TDbContext context) : base(context)
+        {
         }
     }
 }

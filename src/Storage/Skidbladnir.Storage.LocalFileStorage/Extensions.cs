@@ -1,9 +1,12 @@
 ﻿using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 using Skidbladnir.Storage.Abstractions;
 using FileInfo = Skidbladnir.Storage.Abstractions.FileInfo;
+
+[assembly: InternalsVisibleTo("Skidbladnir.Storage.Tests")]
 
 namespace Skidbladnir.Storage.LocalFileStorage
 {
@@ -44,8 +47,8 @@ namespace Skidbladnir.Storage.LocalFileStorage
 
         internal static FileInfo ToFileInfo(this System.IO.FileInfo info, LocalStorageInfo storageInfo)
         {
-            var relaivePath = info.FullName.Replace(storageInfo.StoragePath, "").EscapePath().StripPath();
-            return new FileInfo(relaivePath, info.Length, info.CreationTimeUtc);
+            var relativePath = Path.GetRelativePath(storageInfo.StoragePath, info.FullName).Replace('\\', '/');
+            return new FileInfo(relativePath.StripPath(), info.Length, info.LastWriteTimeUtc);
         }
     }
 }

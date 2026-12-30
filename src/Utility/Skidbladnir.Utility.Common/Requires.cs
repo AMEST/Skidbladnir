@@ -12,7 +12,7 @@ namespace Skidbladnir.Utility.Common
         /// </summary>
         public static void ArgumentNotNull(this object argumentValue, string argumentName)
         {
-            ObjectNotNull(argumentValue, argumentName);
+            ArgumentNullException.ThrowIfNull(argumentValue, argumentName);
         }
 
         /// <summary>
@@ -21,16 +21,16 @@ namespace Skidbladnir.Utility.Common
         public static void ObjectNotNull(object obj, string message = "Object can't be null")
         {
             if (obj == null)
-                throw new ArgumentException(message);
+                throw new ArgumentNullException(null, message);
         }
 
         /// <summary>
-        ///     Throws an exception if the tested string argument is null or an empty string
+        ///     Throws ArgumentException if the tested string argument is null or an empty string
         /// </summary>
         public static void StringNotNullOrEmpty(string text, string message = "Can't be null or empty")
         {
             if (string.IsNullOrEmpty(text))
-                throw new NullReferenceException(message);
+                throw new ArgumentException(message);
         }
     }
 }

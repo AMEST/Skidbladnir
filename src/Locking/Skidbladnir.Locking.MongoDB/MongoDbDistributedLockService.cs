@@ -12,8 +12,6 @@ namespace Skidbladnir.Locking.MongoDB
     /// </summary>
     public class MongoDbDistributedLockService : IDistributedLockService, IDisposable
     {
-        private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
-
         private readonly MongoDbLockModuleConfiguration _configuration;
         private readonly Lazy<MongoClient> _client;
         private readonly Lazy<IMongoCollection<LockDocument>> _collection;
@@ -42,13 +40,15 @@ namespace Skidbladnir.Locking.MongoDB
         }
 
         /// <inheritdoc />
-        public async Task<LockObject> AcquireLockAsync(string key, TimeSpan? timeout = null)
+        public async Task<LockObject> AcquireLockAsync(string key, TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(key);
+            cancellationToken.ThrowIfCancellationRequested();
             if (Volatile.Read(ref _disposed) != 0)
                 throw new ObjectDisposedException(nameof(MongoDbDistributedLockService));
 
-            var waitTimeout = timeout ?? DefaultTimeout;
+            var waitTimeout = timeout ?? _configuration.DefaultTimeout;
             if (waitTimeout < TimeSpan.Zero && waitTimeout != Timeout.InfiniteTimeSpan)
                 throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "Timeout cannot be negative");
 
@@ -60,6 +60,7 @@ namespace Skidbladnir.Locking.MongoDB
 
             while (true)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (Volatile.Read(ref _disposed) != 0)
                     throw new ObjectDisposedException(nameof(MongoDbDistributedLockService));
 
@@ -74,7 +75,8 @@ namespace Skidbladnir.Locking.MongoDB
 
                 try
                 {
-                    await collection.InsertOneAsync(document).ConfigureAwait(false);
+                    await collection.InsertOneAsync(document, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
                     return CreateLockObject(collection, key, owner);
                 }
                 catch (MongoException exception) when (IsDuplicateKey(exception))
@@ -85,21 +87,37 @@ namespace Skidbladnir.Locking.MongoDB
                     var takeoverUpdate = Builders<LockDocument>.Update
                         .Set(lockDocument => lockDocument.Owner, owner)
                         .Set(lockDocument => lockDocument.ExpiresAtUtc, expiresAtUtc);
-                    var takeover = await collection.UpdateOneAsync(expiredFilter, takeoverUpdate).ConfigureAwait(false);
+                    var takeover = await collection
+                        .UpdateOneAsync(expiredFilter, takeoverUpdate, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
                     if (takeover.MatchedCount == 1)
                         return CreateLockObject(collection, key, owner);
                 }
 
                 var currentTime = DateTime.UtcNow;
                 if (currentTime >= waitUntil)
-                    throw new AquireLockException(
+                    throw new AcquireLockException(
                         $"Ошибка получения блокировки на ресурс `{key}`. Время ожидания блокировки истекло");
 
                 var delay = _configuration.RetryDelay;
                 if (waitUntil != DateTime.MaxValue && currentTime + delay > waitUntil)
                     delay = waitUntil - currentTime;
                 if (delay > TimeSpan.Zero)
-                    await Task.Delay(delay).ConfigureAwait(false);
+                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<LockObject> TryAcquireLockAsync(string key, TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                return await AcquireLockAsync(key, timeout, cancellationToken).ConfigureAwait(false);
+            }
+            catch (AcquireLockException)
+            {
+                return null;
             }
         }
 
