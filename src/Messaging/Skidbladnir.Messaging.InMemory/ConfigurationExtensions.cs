@@ -48,6 +48,7 @@ namespace Skidbladnir.Messaging.InMemory
             services.AddLogging();
             services.TryAddSingleton<InMemoryBus>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMessageSender, InMemoryMessageSender>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IRequestSender, InMemoryRequestSender>());
             services.TryAddSingleton<InMemoryBusHostedService>();
         }
     }

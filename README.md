@@ -49,7 +49,7 @@ The repository contains the following directions and libraries:
   step-by-step upgrade instructions.
 - [Examples](docs/Examples.md) — direct DI and `Skidbladnir.Modules` registration for Locking,
   Caching, Data Protection and Messaging.
-- [Request / Response assessment](docs/Request-Response.md) — design notes and complexity estimate.
+- [Request / Response](docs/Request-Response.md) — semantics, API, transport behavior and reliability notes.
 - [CHANGELOG](CHANGELOG.md) — release history and breaking changes.
 
 Runnable samples are in [`samples/`](samples):

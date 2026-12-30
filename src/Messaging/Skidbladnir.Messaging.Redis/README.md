@@ -8,7 +8,11 @@
 
 The `Skidbladnir.Messaging.Redis` module is a message abstraction using Redis as an intermediary.
  
-The implementation supports only two work scenarios: Send / Receive and Pub / Sub.
+The implementation supports Pub/Sub (events), Send/Receive (commands) and Request/Response.
+Use Pub/Sub when every subscriber must receive an event and no result is needed, Send/Receive for
+fire-and-forget background commands, and Request/Response when one handler must return a result to
+the specific caller. See the [messaging overview](../README.md#delivery-models) and
+[Request/Response details](../../../docs/Request-Response.md) for the full comparison.
 
 ### Install
 
@@ -124,6 +128,45 @@ At now, we can get `IMessageSender` from DI and publish event:
     }
 
 ```
+
+### Request/Response
+
+The runnable [Redis messaging sample](../../../samples/Messaging/Skidbladnir.Messaging.Redis.Sample/Program.cs)
+shows Pub/Sub, Send/Receive and Request/Response together, including a `GetDateTimeRequestHandler`
+and a `SendRequestAsync` call with a linked timeout token.
+
+
+Register the single handler for a request type on the same builder:
+
+```csharp
+public sealed class GetUserHandler : IRequestHandler<GetUserRequest, UserResponse>
+{
+    public Task<UserResponse> HandleAsync(GetUserRequest request, CancellationToken cancellationToken)
+        => Task.FromResult(new UserResponse { Name = "Alice" });
+}
+
+builder.Services.AddRedisBus(configuration)
+    .AddRequestHandler<GetUserRequest, UserResponse, GetUserHandler>();
+```
+
+Send and wait for the response:
+
+```csharp
+using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+requestTimeout.CancelAfter(TimeSpan.FromSeconds(5));
+
+var sender = provider.GetRequiredService<IRequestSender>();
+var response = await sender.SendRequestAsync<GetUserRequest, UserResponse>(
+    new GetUserRequest { UserId = 1 },
+    virtualHost: "users",
+    cancellationToken: requestTimeout.Token);
+```
+
+Request handlers are not `IMessageConsumer<T>`; only one handler per request type is allowed per
+process. Requests use a separate queue and reply key, handler errors throw
+`RequestFailedException`, and cancellation (including a timeout token created with `CancelAfter`)
+throws `OperationCanceledException`. There is no separate timeout parameter on `SendRequestAsync`.
+Use `ConfigureConsumers().AddRequestHandler<...>()` in the module path.
 
 ### Integration tests
 

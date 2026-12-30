@@ -35,13 +35,21 @@ Skidbladnir 3 is a breaking release targeting **.NET 10** and **MongoDB Server 4
   support, configurable default timeout and lease renewal.
 - **Messaging.MongoDB** and **Messaging.InMemory** buses with direct DI registration and
   `Start...Bus`/`Stop...Bus` helpers.
+- **Request/Response messaging** (`IRequestSender`, `IRequestHandler<TRequest, TResponse>`,
+  `AddRequestHandler`, `RequestFailedException`) for Redis, MongoDB and InMemory: separate request
+  queues per request type, unique reply correlation, single handler per request type per process,
+  cancellation-token-only waiting (callers use `CancelAfter` for a deadline), remote error
+  propagation and stop/restart requeue behavior.
+- Expanded XML documentation and README explanations comparing Pub/Sub events, Send/Receive
+  commands and Request/Response, including when to choose each model.
 - Direct DI registration for Caching, Data Protection, Messaging and Locking packages, while
   keeping `Skidbladnir.Modules` integration.
 - Generic identifier support for MongoDB and EF Core repositories; bulk Mongo deletes; EF Core
   `DeleteAll(filter)` uses `ExecuteDeleteAsync`.
 - Storage cancellation token support across all implementations; safer path handling.
 - Documentation: migration guide v2 → v3, examples for direct DI and modules, runnable Locking,
-  Caching and Data Protection samples, Request/Response assessment.
+  Caching and Data Protection samples, Request/Response guide and semantic documentation for all
+  three messaging models.
 - Test projects for Repository (MongoDB fakes and EF Core SQLite), Storage, Utility.Common,
   Module runtime behavior, plus expanded Locking tests.
 

@@ -145,8 +145,15 @@ Redis/MongoDB configuration classes (or the constructor/registration overload fo
   or `ConfigureConsumers()` call.
 - Consumer failures are logged; failed commands are requeued by the bus implementation. Ensure
   consumers are idempotent because a command can be delivered more than once on failure/restart.
-- Request/Response remains unsupported. See [Request-Response.md](Request-Response.md) for the
-  design assessment and estimated implementation effort.
+- **Request/Response is new in v3** and is additive to Pub/Sub and commands. Implement
+  `IRequestHandler<TRequest, TResponse>`, register it with
+  `.AddRequestHandler<TRequest, TResponse, THandler>()` on the bus builder (or
+  `ConfigureConsumers()` in a module), and send with `IRequestSender.SendRequestAsync`. Request
+  handlers are separate from `IMessageConsumer<T>`: one handler per request type per process runs
+  on one host and the response is delivered only to the requester. Waiting is controlled by the
+  `CancellationToken` passed to `SendRequestAsync`; create a linked token source with
+  `CancelAfter` for a timeout. See [Examples.md](Examples.md#messaging) and
+  [Request-Response.md](Request-Response.md) for details and reliability notes.
 
 ### Caching
 

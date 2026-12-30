@@ -95,6 +95,7 @@ namespace Skidbladnir.Messaging.MongoDB
             services.AddLogging();
             services.TryAddSingleton<MongoBus>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMessageSender, MongoMessageSender>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IRequestSender, MongoRequestSender>());
             services.TryAddSingleton<MongoDbBusHostedService>();
         }
     }

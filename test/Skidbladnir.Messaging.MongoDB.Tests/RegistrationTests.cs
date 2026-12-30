@@ -25,6 +25,7 @@ namespace Skidbladnir.Messaging.MongoDB.Tests
             var worker = Assert.IsAssignableFrom<BackgroundService>(
                 Assert.Single(provider.GetServices<IHostedService>()));
             Assert.Single(provider.GetServices<IMessageSender>());
+            Assert.Single(provider.GetServices<IRequestSender>());
 
             await provider.StartMongoDbBus();
             var initialExecution = worker.ExecuteTask;
@@ -52,6 +53,7 @@ namespace Skidbladnir.Messaging.MongoDB.Tests
             var hostedService = Assert.Single(provider.GetServices<IHostedService>());
             Assert.IsType<ModuleRunner>(hostedService);
             Assert.Single(provider.GetServices<IMessageSender>());
+            Assert.Single(provider.GetServices<IRequestSender>());
         }
 
         [Fact]
@@ -62,6 +64,21 @@ namespace Skidbladnir.Messaging.MongoDB.Tests
             Assert.Throws<ArgumentNullException>(() => services.AddMongoDbBus(null));
             Assert.Throws<ArgumentException>(() =>
                 services.AddMongoDbBus(new MongoDbBusModuleConfiguration()));
+        }
+
+        [Fact]
+        public void AddRequestHandlerRejectsDuplicateRequestType()
+        {
+            var services = new ServiceCollection();
+            var builder = services.AddMongoDbBus(new MongoDbBusModuleConfiguration
+            {
+                ConnectionString = "mongodb://localhost:1/messaging"
+            });
+
+            builder.AddRequestHandler<EchoRequest, EchoResponse, EchoHandler>();
+
+            Assert.Throws<InvalidOperationException>(() =>
+                builder.AddRequestHandler<EchoRequest, EchoResponse, OtherEchoHandler>());
         }
     }
 }

@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Skidbladnir.Messaging.Abstractions;
 using StackExchange.Redis;
 
 namespace Skidbladnir.Messaging.Redis
@@ -13,6 +14,10 @@ namespace Skidbladnir.Messaging.Redis
     {
         private const string EventKeyTemplate = "messaging:{0}:event:{1}";
         private const string CommandQueueTemplate = "messaging:{0}:command:{1}.queue";
+        private const string RequestQueueTemplate = "messaging:{0}:request:{1}.queue";
+        private const string ReplyKeyTemplate = "messaging:{0}:reply:{1}";
+        private static readonly TimeSpan RequestPollInterval = TimeSpan.FromMilliseconds(100);
+        private static readonly TimeSpan ReplyTtl = TimeSpan.FromMinutes(5);
 
         private readonly ILogger<RedisBus> _logger;
         private readonly RedisBusModuleConfiguration _configuration;
@@ -49,6 +54,59 @@ namespace Skidbladnir.Messaging.Redis
             return PushCommand(queue, message);
         }
 
+        public async Task<TResponse> SendRequestAsync<TRequest, TResponse>(TRequest request, string virtualHost,
+            CancellationToken cancellationToken = default)
+            where TRequest : class
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var requestId = Guid.NewGuid().ToString("N");
+            var replyKey = string.Format(ReplyKeyTemplate, _configuration.VirtualHost, requestId);
+            var envelope = new RequestEnvelope
+            {
+                RequestId = requestId,
+                RequestType = typeof(TRequest).Name,
+                ReplyTo = replyKey,
+                Payload = JsonSerializer.Serialize(request)
+            };
+            var requestQueue = GetRequestQueueName(typeof(TRequest), virtualHost);
+            var envelopeJson = JsonSerializer.Serialize(envelope);
+
+            try
+            {
+                await PushRequestAsync(requestQueue, envelopeJson, cancellationToken).ConfigureAwait(false);
+
+                var db = GetConnection().GetDatabase();
+                while (true)
+                {
+                    var value = await db.StringGetAsync(new RedisKey(replyKey)).ConfigureAwait(false);
+                    if (!value.IsNullOrEmpty)
+                    {
+                        await db.KeyDeleteAsync(new RedisKey(replyKey)).ConfigureAwait(false);
+                        var response = JsonSerializer.Deserialize<ResponseEnvelope>(value.ToString());
+                        if (response == null)
+                            throw new InvalidOperationException("Empty response envelope received");
+                        if (response.IsError)
+                        {
+                            throw new RequestFailedException(requestId, response.ErrorType,
+                                response.ErrorMessage ?? "Request handler failed");
+                        }
+
+                        return JsonSerializer.Deserialize<TResponse>(response.Payload);
+                    }
+
+                    await Task.Delay(RequestPollInterval, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                await TryDeleteReplyKeyAsync(replyKey).ConfigureAwait(false);
+                await TryRemovePendingRequestAsync(requestQueue, envelopeJson).ConfigureAwait(false);
+                throw;
+            }
+        }
+
         public Task Subscribe(IRedisConsumer consumer, CancellationToken cancellationToken = default)
         {
             var eventChannelName = string.Format(EventKeyTemplate, _configuration.VirtualHost, consumer
@@ -72,6 +130,37 @@ namespace Skidbladnir.Messaging.Redis
             {
                 await Task.WhenAll(consumersByMessage.Select(group => ProcessQueue(group, stoppingToken)));
                 await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+            }
+        }
+
+        public void ValidateRequestConsumers(IEnumerable<IRedisRequestConsumer> consumers)
+        {
+            var duplicate = consumers
+                .GroupBy(consumer => consumer.GetRequestType())
+                .FirstOrDefault(group => group.Count() > 1);
+            if (duplicate != null)
+                throw new InvalidOperationException(
+                    $"Only one request handler is allowed per request type. Duplicate handlers for `{duplicate.Key.FullName}`.");
+        }
+
+        public async Task ProcessRequests(IEnumerable<IRedisRequestConsumer> consumers,
+            CancellationToken stoppingToken)
+        {
+            var consumersByMessage = consumers.ToLookup(consumer => consumer.GetRequestType());
+            if (consumersByMessage.Count == 0)
+                return;
+
+            try
+            {
+                while (!stoppingToken.IsCancellationRequested)
+                {
+                    await Task.WhenAll(consumersByMessage.Select(group => ProcessRequestQueue(group, stoppingToken)))
+                        .ConfigureAwait(false);
+                    await Task.Delay(RequestPollInterval, stoppingToken).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
             }
         }
 
@@ -108,7 +197,7 @@ namespace Skidbladnir.Messaging.Redis
 
             var commandQueueKey = new RedisKey(commandQueue);
             var channelName = new RedisChannel(commandQueue, RedisChannel.PatternMode.Literal);
-            
+
             var processedMessages = 0;
             try
             {
@@ -134,6 +223,135 @@ namespace Skidbladnir.Messaging.Redis
                 commandQueue);
         }
 
+        private async Task ProcessRequestQueue(IGrouping<Type, IRedisRequestConsumer> consumers,
+            CancellationToken stoppingToken)
+        {
+            var consumer = consumers.Single();
+            var requestQueue = GetRequestQueueName(consumers.Key, _configuration.VirtualHost);
+            var requestQueueKey = new RedisKey(requestQueue);
+
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                RedisValue request;
+                try
+                {
+                    var db = GetConnection().GetDatabase();
+                    request = await db.ListLeftPopAsync(requestQueueKey).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is RedisConnectionException or RedisTimeoutException)
+                {
+                    _logger.LogWarning(exception,
+                        "Redis request polling failed for {RequestQueue}. Retrying", requestQueue);
+                    return;
+                }
+
+                if (request.IsNullOrEmpty)
+                    return;
+
+                RequestEnvelope envelope;
+                try
+                {
+                    envelope = JsonSerializer.Deserialize<RequestEnvelope>(request.ToString());
+                }
+                catch (Exception exception)
+                {
+                    _logger.LogError(exception, "Failed to deserialize request for {RequestType}",
+                        consumers.Key);
+                    continue;
+                }
+
+                if (envelope == null)
+                    continue;
+
+                try
+                {
+                    var responsePayload = await consumer.HandleAsync(envelope.Payload, stoppingToken)
+                        .ConfigureAwait(false);
+                    await PushResponseAsync(envelope.ReplyTo, new ResponseEnvelope
+                    {
+                        RequestId = envelope.RequestId,
+                        Payload = responsePayload
+                    }).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await PushRequestAsync(requestQueue, request.ToString(), CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception exception)
+                    {
+                        _logger.LogWarning(exception,
+                            "Failed to requeue cancelled request for {RequestType}", consumers.Key);
+                    }
+
+                    return;
+                }
+                catch (Exception exception)
+                {
+                    await PushResponseAsync(envelope.ReplyTo, new ResponseEnvelope
+                    {
+                        RequestId = envelope.RequestId,
+                        ErrorType = exception.GetType().FullName,
+                        ErrorMessage = exception.Message
+                    }).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private async Task PushRequestAsync(string queue, string envelope, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var db = GetConnection().GetDatabase();
+            await db.ListRightPushAsync(new RedisKey(queue), new RedisValue(envelope)).ConfigureAwait(false);
+        }
+
+        private async Task PushResponseAsync(string replyKey, ResponseEnvelope response)
+        {
+            if (string.IsNullOrWhiteSpace(replyKey))
+                return;
+            try
+            {
+                var db = GetConnection().GetDatabase();
+                await db.StringSetAsync(new RedisKey(replyKey), new RedisValue(JsonSerializer.Serialize(response)),
+                    ReplyTtl, When.NotExists).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is RedisConnectionException or RedisTimeoutException)
+            {
+                _logger.LogWarning(exception, "Failed to publish response for request {RequestId}",
+                    response.RequestId);
+            }
+        }
+
+        private async Task TryDeleteReplyKeyAsync(string replyKey)
+        {
+            try
+            {
+                var db = GetConnection().GetDatabase();
+                await db.KeyDeleteAsync(new RedisKey(replyKey)).ConfigureAwait(false);
+            }
+            catch
+            {
+                // The reply key also has a TTL.
+            }
+        }
+
+        private async Task TryRemovePendingRequestAsync(string requestQueue, string envelope)
+        {
+            try
+            {
+                var db = GetConnection().GetDatabase();
+                await db.ListRemoveAsync(new RedisKey(requestQueue), new RedisValue(envelope), 1)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception,
+                    "Failed to remove cancelled request from {RequestQueue}", requestQueue);
+            }
+        }
+
         private ConnectionMultiplexer GetConnection()
         {
             lock (_connectionLock)
@@ -147,6 +365,12 @@ namespace Skidbladnir.Messaging.Redis
         {
             var queueVirtualHost = string.IsNullOrEmpty(virtualHost) ? _configuration.VirtualHost : virtualHost;
             return string.Format(CommandQueueTemplate, queueVirtualHost, messageType.Name);
+        }
+
+        private string GetRequestQueueName(Type requestType, string virtualHost)
+        {
+            var queueVirtualHost = string.IsNullOrEmpty(virtualHost) ? _configuration.VirtualHost : virtualHost;
+            return string.Format(RequestQueueTemplate, queueVirtualHost, requestType.Name);
         }
 
         private async Task PushCommand(string queue, RedisValue message)

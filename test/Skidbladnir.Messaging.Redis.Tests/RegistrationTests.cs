@@ -20,6 +20,7 @@ namespace Skidbladnir.Messaging.Redis.Tests
             using var provider = services.BuildServiceProvider(validateScopes: true);
             var worker = Assert.IsAssignableFrom<BackgroundService>(Assert.Single(provider.GetServices<IHostedService>()));
             Assert.Single(provider.GetServices<IMessageSender>());
+            Assert.Single(provider.GetServices<IRequestSender>());
 
             await provider.StartRedisBus();
             var initialExecution = worker.ExecuteTask;
@@ -44,6 +45,7 @@ namespace Skidbladnir.Messaging.Redis.Tests
             var hostedService = Assert.Single(provider.GetServices<IHostedService>());
             Assert.IsType<ModuleRunner>(hostedService);
             Assert.Single(provider.GetServices<IMessageSender>());
+            Assert.Single(provider.GetServices<IRequestSender>());
         }
 
         [Fact]
@@ -54,6 +56,21 @@ namespace Skidbladnir.Messaging.Redis.Tests
             Assert.Throws<ArgumentNullException>(() => services.AddRedisBus(null));
             Assert.Throws<ArgumentException>(() =>
                 services.AddRedisBus(new RedisBusModuleConfiguration()));
+        }
+
+        [Fact]
+        public void AddRequestHandlerRejectsDuplicateRequestType()
+        {
+            var services = new ServiceCollection();
+            var builder = services.AddRedisBus(new RedisBusModuleConfiguration
+            {
+                ConnectionString = "localhost:1"
+            });
+
+            builder.AddRequestHandler<EchoRequest, EchoResponse, EchoHandler>();
+
+            Assert.Throws<InvalidOperationException>(() =>
+                builder.AddRequestHandler<EchoRequest, EchoResponse, OtherEchoHandler>());
         }
     }
 }

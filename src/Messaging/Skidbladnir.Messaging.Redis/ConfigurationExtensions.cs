@@ -44,6 +44,7 @@ namespace Skidbladnir.Messaging.Redis
             services.AddLogging();
             services.TryAddSingleton<RedisBus>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMessageSender, RedisMessageSender>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IRequestSender, RedisRequestSender>());
             services.TryAddSingleton<RedisBusHostedService>();
         }
     }

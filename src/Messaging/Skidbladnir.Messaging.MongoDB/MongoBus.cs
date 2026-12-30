@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
+using Skidbladnir.Messaging.Abstractions;
 
 namespace Skidbladnir.Messaging.MongoDB
 {
@@ -16,11 +17,15 @@ namespace Skidbladnir.Messaging.MongoDB
         private const string DefaultDatabaseName = "skidbladnir_messaging";
         private const string EventCollectionName = "messaging_events";
         private const string CommandCollectionName = "messaging_commands";
+        private const string RequestCollectionName = "messaging_requests";
+        private const string ResponseCollectionName = "messaging_responses";
         private const string EventKind = "event";
         private const string MarkerKind = "marker";
         private const int EventCollectionMaxSize = 16 * 1024 * 1024;
         private static readonly TimeSpan CommandPollInterval = TimeSpan.FromMilliseconds(100);
         private static readonly TimeSpan EventAwaitTime = TimeSpan.FromMilliseconds(500);
+        private static readonly TimeSpan RequestReplyTtl = TimeSpan.FromMinutes(5);
+        private static readonly TimeSpan RequestDocumentTtl = TimeSpan.FromHours(24);
 
         private static readonly FindOptions EventFindOptions = new()
         {
@@ -34,18 +39,28 @@ namespace Skidbladnir.Messaging.MongoDB
                 .Ascending(command => command.MessageType)
                 .Ascending(command => command.Id);
 
+        private static readonly IndexKeysDefinition<RequestDocument> RequestIndexKeys =
+            Builders<RequestDocument>.IndexKeys
+                .Ascending(request => request.VirtualHost)
+                .Ascending(request => request.MessageType)
+                .Ascending(request => request.Id);
+
         private readonly ILogger<MongoBus> _logger;
         private readonly MongoDbBusModuleConfiguration _configuration;
         private readonly MongoClient _client;
         private readonly IMongoDatabase _database;
         private readonly IMongoCollection<EventDocument> _events;
         private readonly IMongoCollection<CommandDocument> _commands;
+        private readonly IMongoCollection<RequestDocument> _requests;
+        private readonly IMongoCollection<ResponseDocument> _responses;
         private readonly SemaphoreSlim _setupLock = new(1, 1);
         private readonly object _subscriptionLock = new();
         private readonly List<EventSubscription> _subscriptions = new();
         private readonly List<Task> _eventWorkers = new();
         private bool _eventCollectionReady;
         private bool _commandIndexReady;
+        private bool _requestIndexReady;
+        private bool _responseIndexReady;
         private bool _disposed;
 
         public MongoBus(ILogger<MongoBus> logger, MongoDbBusModuleConfiguration configuration)
@@ -58,6 +73,8 @@ namespace Skidbladnir.Messaging.MongoDB
             _database = _client.GetDatabase(databaseName);
             _events = _database.GetCollection<EventDocument>(EventCollectionName);
             _commands = _database.GetCollection<CommandDocument>(CommandCollectionName);
+            _requests = _database.GetCollection<RequestDocument>(RequestCollectionName);
+            _responses = _database.GetCollection<ResponseDocument>(ResponseCollectionName);
         }
 
         public async Task PublishAsync(Type messageType, object message)
@@ -91,6 +108,65 @@ namespace Skidbladnir.Messaging.MongoDB
             await _commands.InsertOneAsync(command, new InsertOneOptions(), CancellationToken.None);
         }
 
+        public async Task<TResponse> SendRequestAsync<TRequest, TResponse>(TRequest request, string virtualHost,
+            CancellationToken cancellationToken = default)
+            where TRequest : class
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            await EnsureRequestInfrastructureAsync(cancellationToken).ConfigureAwait(false);
+            var requestId = Guid.NewGuid().ToString("N");
+            var now = DateTime.UtcNow;
+            var requestDocument = new RequestDocument
+            {
+                VirtualHost = GetQueueVirtualHost(virtualHost),
+                MessageType = typeof(TRequest).Name,
+                RequestId = requestId,
+                Payload = JsonSerializer.Serialize(request),
+                CreatedAtUtc = now,
+                ExpiresAtUtc = AddSafely(now, RequestDocumentTtl)
+            };
+            try
+            {
+                await _requests.InsertOneAsync(requestDocument, new InsertOneOptions(), cancellationToken)
+                    .ConfigureAwait(false);
+
+                while (true)
+                {
+                    var response = await _responses
+                        .Find(Builders<ResponseDocument>.Filter.Eq(document => document.Id, requestId))
+                        .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+                    if (response != null)
+                    {
+                        await _responses.DeleteOneAsync(
+                            Builders<ResponseDocument>.Filter.Eq(document => document.Id, requestId),
+                            CancellationToken.None).ConfigureAwait(false);
+                        if (response.IsError)
+                        {
+                            throw new RequestFailedException(requestId, response.ErrorType,
+                                response.ErrorMessage ?? "Request handler failed");
+                        }
+
+                        return JsonSerializer.Deserialize<TResponse>(response.Payload);
+                    }
+
+                    await Task.Delay(CommandPollInterval, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                await TryDeletePendingRequestAsync(requestId).ConfigureAwait(false);
+                throw;
+            }
+            catch (MongoException e) when (cancellationToken.IsCancellationRequested)
+            {
+                await TryDeletePendingRequestAsync(requestId).ConfigureAwait(false);
+                throw new OperationCanceledException(
+                    $"Request `{typeof(TRequest).Name}` was cancelled.", e, cancellationToken);
+            }
+        }
+
         public async Task Subscribe(IMongoConsumer consumer, CancellationToken cancellationToken = default)
         {
             var messageType = consumer.GetMessageType();
@@ -122,6 +198,26 @@ namespace Skidbladnir.Messaging.MongoDB
                 return;
 
             await Task.WhenAll(consumersByMessage.Select(group => ProcessQueue(group, stoppingToken)));
+        }
+
+        public void ValidateRequestConsumers(IEnumerable<IMongoRequestConsumer> consumers)
+        {
+            var duplicate = consumers
+                .GroupBy(consumer => consumer.GetRequestType())
+                .FirstOrDefault(group => group.Count() > 1);
+            if (duplicate != null)
+                throw new InvalidOperationException(
+                    $"Only one request handler is allowed per request type. Duplicate handlers for `{duplicate.Key.FullName}`.");
+        }
+
+        public async Task ProcessRequests(IEnumerable<IMongoRequestConsumer> consumers,
+            CancellationToken stoppingToken)
+        {
+            var consumersByMessage = consumers.ToLookup(consumer => consumer.GetRequestType());
+            if (consumersByMessage.Count == 0)
+                return;
+
+            await Task.WhenAll(consumersByMessage.Select(group => ProcessRequestQueue(group, stoppingToken)));
         }
 
         public async Task CloseConnectionAsync()
@@ -208,6 +304,147 @@ namespace Skidbladnir.Messaging.MongoDB
                 {
                     break;
                 }
+            }
+        }
+
+        private async Task ProcessRequestQueue(IGrouping<Type, IMongoRequestConsumer> consumers,
+            CancellationToken stoppingToken)
+        {
+            var consumer = consumers.Single();
+            var virtualHost = _configuration.VirtualHost;
+            var messageType = consumers.Key.Name;
+            var filter = Builders<RequestDocument>.Filter.Eq(request => request.VirtualHost, virtualHost) &
+                         Builders<RequestDocument>.Filter.Eq(request => request.MessageType, messageType);
+            var findOptions = new FindOneAndDeleteOptions<RequestDocument>
+            {
+                Sort = Builders<RequestDocument>.Sort.Ascending(request => request.Id)
+            };
+
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                var processedMessages = 0;
+                try
+                {
+                    await EnsureRequestInfrastructureAsync(stoppingToken);
+                    while (!stoppingToken.IsCancellationRequested)
+                    {
+                        var request = await _requests.FindOneAndDeleteAsync(filter, findOptions, stoppingToken)
+                            .ConfigureAwait(false);
+                        if (request == null)
+                            break;
+
+                        await HandleRequestAsync(consumer, request, stoppingToken).ConfigureAwait(false);
+                        processedMessages++;
+                    }
+
+                    if (processedMessages > 0)
+                        _logger.LogInformation("Processed {ProcessedMessages} requests in queue {Queue}",
+                            processedMessages, $"{virtualHost}:{messageType}");
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception exception) when (exception is MongoException or TimeoutException)
+                {
+                    _logger.LogWarning(exception,
+                        "MongoDB request polling failed for {VirtualHost}/{MessageType}. Retrying",
+                        virtualHost, messageType);
+                }
+
+                try
+                {
+                    await Task.Delay(CommandPollInterval, stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+            }
+        }
+
+        private async Task HandleRequestAsync(IMongoRequestConsumer consumer, RequestDocument request,
+            CancellationToken stoppingToken)
+        {
+            try
+            {
+                var responsePayload = await consumer.HandleAsync(request.Payload, stoppingToken)
+                    .ConfigureAwait(false);
+                await InsertResponseAsync(new ResponseDocument
+                {
+                    Id = request.RequestId,
+                    Payload = responsePayload,
+                    ExpiresAtUtc = AddSafely(DateTime.UtcNow, RequestReplyTtl)
+                }).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await _requests.InsertOneAsync(CloneRequestForRetry(request), new InsertOneOptions(),
+                        CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    _logger.LogWarning(exception,
+                        "Failed to requeue cancelled request {RequestId}", request.RequestId);
+                }
+            }
+            catch (Exception exception)
+            {
+                await InsertResponseAsync(new ResponseDocument
+                {
+                    Id = request.RequestId,
+                    ErrorType = exception.GetType().FullName,
+                    ErrorMessage = exception.Message,
+                    ExpiresAtUtc = AddSafely(DateTime.UtcNow, RequestReplyTtl)
+                }).ConfigureAwait(false);
+            }
+        }
+
+        private static RequestDocument CloneRequestForRetry(RequestDocument request) => new()
+        {
+            VirtualHost = request.VirtualHost,
+            MessageType = request.MessageType,
+            RequestId = request.RequestId,
+            Payload = request.Payload,
+            CreatedAtUtc = request.CreatedAtUtc,
+            ExpiresAtUtc = request.ExpiresAtUtc
+        };
+
+        private async Task InsertResponseAsync(ResponseDocument response)
+        {
+            try
+            {
+                await _responses.InsertOneAsync(response, new InsertOneOptions(), CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (MongoWriteException exception) when
+                (exception.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+            {
+                // The first response for a request wins.
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception, "Failed to store response for request {RequestId}", response.Id);
+            }
+        }
+
+        private async Task TryDeletePendingRequestAsync(string requestId)
+        {
+            try
+            {
+                using var cleanupToken = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await _requests.DeleteOneAsync(
+                    Builders<RequestDocument>.Filter.Eq(request => request.RequestId, requestId),
+                    cleanupToken.Token).ConfigureAwait(false);
+                await _responses.DeleteOneAsync(
+                    Builders<ResponseDocument>.Filter.Eq(response => response.Id, requestId),
+                    cleanupToken.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Request and response documents also expire through TTL indexes.
             }
         }
 
@@ -338,9 +575,48 @@ namespace Skidbladnir.Messaging.MongoDB
             }
         }
 
+        private async Task EnsureRequestInfrastructureAsync(CancellationToken cancellationToken)
+        {
+            if (_requestIndexReady && _responseIndexReady)
+                return;
+
+            await _setupLock.WaitAsync(cancellationToken);
+            try
+            {
+                if (!_requestIndexReady)
+                {
+                    await _requests.Indexes.CreateOneAsync(new CreateIndexModel<RequestDocument>(RequestIndexKeys),
+                        cancellationToken: cancellationToken);
+                    _requestIndexReady = true;
+                }
+
+                if (!_responseIndexReady)
+                {
+                    await _requests.Indexes.CreateOneAsync(new CreateIndexModel<RequestDocument>(
+                            Builders<RequestDocument>.IndexKeys.Ascending(request => request.ExpiresAtUtc),
+                            new CreateIndexOptions { ExpireAfter = TimeSpan.Zero, Sparse = true }),
+                        cancellationToken: cancellationToken);
+                    await _responses.Indexes.CreateOneAsync(new CreateIndexModel<ResponseDocument>(
+                            Builders<ResponseDocument>.IndexKeys.Ascending(response => response.ExpiresAtUtc),
+                            new CreateIndexOptions { ExpireAfter = TimeSpan.Zero, Sparse = true }),
+                        cancellationToken: cancellationToken);
+                    _responseIndexReady = true;
+                }
+            }
+            finally
+            {
+                _setupLock.Release();
+            }
+        }
+
         private string GetQueueVirtualHost(string virtualHost)
         {
             return string.IsNullOrEmpty(virtualHost) ? _configuration.VirtualHost : virtualHost;
+        }
+
+        private static DateTime AddSafely(DateTime time, TimeSpan lifetime)
+        {
+            return time.AddTicks(Math.Min(lifetime.Ticks, DateTime.MaxValue.Ticks - time.Ticks));
         }
 
         private sealed class EventSubscription
@@ -391,6 +667,46 @@ namespace Skidbladnir.Messaging.MongoDB
             public string MessageType { get; set; }
 
             public string Payload { get; set; }
+        }
+
+        [BsonIgnoreExtraElements]
+        private sealed class RequestDocument
+        {
+            [BsonId]
+            public ObjectId Id { get; set; }
+
+            public string VirtualHost { get; set; }
+
+            public string MessageType { get; set; }
+
+            public string RequestId { get; set; }
+
+            public string Payload { get; set; }
+
+            public DateTime CreatedAtUtc { get; set; }
+
+            public DateTime ExpiresAtUtc { get; set; }
+        }
+
+        [BsonIgnoreExtraElements]
+        private sealed class ResponseDocument
+        {
+            [BsonId]
+            public string Id { get; set; }
+
+            [BsonIgnoreIfNull]
+            public string Payload { get; set; }
+
+            [BsonIgnoreIfNull]
+            public string ErrorType { get; set; }
+
+            [BsonIgnoreIfNull]
+            public string ErrorMessage { get; set; }
+
+            public DateTime ExpiresAtUtc { get; set; }
+
+            [BsonIgnore]
+            public bool IsError => !string.IsNullOrEmpty(ErrorType) || ErrorMessage != null;
         }
     }
 }

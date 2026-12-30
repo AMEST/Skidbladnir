@@ -9,10 +9,15 @@
 The `Skidbladnir.Messaging.MongoDB` module is a MongoDB-backed implementation of the message abstraction.
 It has the same consumer registration and event processing behavior as the Redis implementation.
 
-The implementation supports the same two work scenarios as Redis: Send / Receive and Pub / Sub.
+The implementation supports Pub/Sub (events), Send/Receive (commands) and Request/Response.
 Events are stored in a capped collection and delivered to subscribers through tailable cursors.
 Commands are stored in a queue collection and deleted atomically, so each command is processed by only
 one service instance. Failed or cancelled commands are requeued without re-encoding the payload.
+Request/Response uses separate `messaging_requests` and `messaging_responses` collections with a
+unique response `_id` (first response wins) and TTL cleanup. See the
+[messaging overview](../README.md#delivery-models) and
+[Request/Response details](../../../docs/Request-Response.md) for the comparison of the three
+models.
 
 MongoDB Server 4.4 or later is required. If the connection string does not specify a database,
 `skidbladnir_messaging` is used.
@@ -97,6 +102,40 @@ The host starts the event subscriptions and command processing automatically. Wh
 `await provider.StopMongoDbBus()` before disposing it. Do not combine direct registration with
 `MongoDbBusModule` in the same application; see [Examples](../../../docs/Examples.md#messaging) and
 the [migration guide](../../../docs/Migration-v2-to-v3.md#messaging).
+
+### Request/Response
+
+Register the single handler for a request type:
+
+```csharp
+public sealed class GetUserHandler : IRequestHandler<GetUserRequest, UserResponse>
+{
+    public Task<UserResponse> HandleAsync(GetUserRequest request, CancellationToken cancellationToken)
+        => Task.FromResult(new UserResponse { Name = "Alice" });
+}
+
+builder.Services.AddMongoDbBus(configuration)
+    .AddRequestHandler<GetUserRequest, UserResponse, GetUserHandler>();
+```
+
+Send and wait for the response:
+
+```csharp
+using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+requestTimeout.CancelAfter(TimeSpan.FromSeconds(5));
+
+var sender = provider.GetRequiredService<IRequestSender>();
+var response = await sender.SendRequestAsync<GetUserRequest, UserResponse>(
+    new GetUserRequest { UserId = 1 },
+    virtualHost: "users",
+    cancellationToken: requestTimeout.Token);
+```
+
+Request handlers are not `IMessageConsumer<T>`; only one handler per request type is allowed per
+process. Requests and responses have separate collections, handler errors throw
+`RequestFailedException`, and cancellation (including a timeout token created with `CancelAfter`)
+throws `OperationCanceledException`. There is no separate timeout parameter on `SendRequestAsync`.
+Use `ConfigureConsumers().AddRequestHandler<...>()` in the module path.
 
 ### Integration tests
 

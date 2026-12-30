@@ -10,14 +10,17 @@ namespace Skidbladnir.Messaging.Redis
     {
         private readonly RedisBus _bus;
         private readonly IEnumerable<IRedisConsumer> _consumers;
+        private readonly IEnumerable<IRedisRequestConsumer> _requestConsumers;
         private readonly SemaphoreSlim _lifecycle = new(1, 1);
         private CancellationTokenSource _subscriptionCancellation;
         private bool _started;
 
-        public RedisBusHostedService(RedisBus bus, IEnumerable<IRedisConsumer> consumers)
+        public RedisBusHostedService(RedisBus bus, IEnumerable<IRedisConsumer> consumers,
+            IEnumerable<IRedisRequestConsumer> requestConsumers)
         {
             _bus = bus;
             _consumers = consumers;
+            _requestConsumers = requestConsumers;
         }
 
         public override async Task StartAsync(CancellationToken cancellationToken)
@@ -28,6 +31,7 @@ namespace Skidbladnir.Messaging.Redis
                 if (_started)
                     return;
 
+                _bus.ValidateRequestConsumers(_requestConsumers);
                 _subscriptionCancellation = new CancellationTokenSource();
                 var subscriptionToken = _subscriptionCancellation.Token;
                 foreach (var consumer in _consumers)
@@ -43,9 +47,9 @@ namespace Skidbladnir.Messaging.Redis
             catch
             {
                 _subscriptionCancellation?.Cancel();
+                await _bus.CloseConnectionAsync();
                 _subscriptionCancellation?.Dispose();
                 _subscriptionCancellation = null;
-                await _bus.CloseConnectionAsync();
                 throw;
             }
             finally
@@ -56,7 +60,9 @@ namespace Skidbladnir.Messaging.Redis
 
         protected override Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            return _bus.ProcessCommands(_consumers, stoppingToken);
+            return Task.WhenAll(
+                _bus.ProcessCommands(_consumers, stoppingToken),
+                _bus.ProcessRequests(_requestConsumers, stoppingToken));
         }
 
         public override async Task StopAsync(CancellationToken cancellationToken)

@@ -14,6 +14,8 @@ Runnable sample projects are available under [`samples/`](../samples):
 - [`samples/Locking/Skidbladnir.Locking.Sample`](../samples/Locking/Skidbladnir.Locking.Sample/Program.cs)
 - [`samples/Caching/Skidbladnir.Caching.Sample`](../samples/Caching/Skidbladnir.Caching.Sample/Program.cs)
 - [`samples/DataProtection/Skidbladnir.DataProtection.Sample`](../samples/DataProtection/Skidbladnir.DataProtection.Sample/Program.cs)
+- [`samples/Messaging/Skidbladnir.Messaging.Redis.Sample`](../samples/Messaging/Skidbladnir.Messaging.Redis.Sample/Program.cs) —
+  demonstrates Pub/Sub event, Send/Receive command and Request/Response with one Redis bus
 
 ## Locking
 
@@ -216,7 +218,81 @@ public sealed class StartupModule : RunnableModule
 ```
 
 Do not combine direct `Add...Bus` with its module in the same application: the bus would be
-started twice. The package READMEs have full configuration and integration test instructions:
+started twice.
+
+### Request/Response
+
+Use Request/Response when the caller needs a result from exactly one handler; use Pub/Sub for
+broadcast events and commands for fire-and-forget background work.
+
+```csharp
+public sealed class GetUserRequest
+{
+    public int UserId { get; set; }
+}
+
+public sealed class UserResponse
+{
+    public string Name { get; set; }
+}
+
+public sealed class GetUserHandler : IRequestHandler<GetUserRequest, UserResponse>
+{
+    public Task<UserResponse> HandleAsync(GetUserRequest request, CancellationToken cancellationToken)
+        => Task.FromResult(new UserResponse { Name = "Alice" });
+}
+```
+
+Direct registration:
+
+```csharp
+var builder = Host.CreateApplicationBuilder(args);
+var configuration = builder.Configuration.GetRequiredSection("RedisBus")
+    .Get<RedisBusModuleConfiguration>();
+
+builder.Services.AddRedisBus(configuration)
+    .AddConsumer<SampleConsumer>()
+    .AddRequestHandler<GetUserRequest, UserResponse, GetUserHandler>();
+
+var app = builder.Build();
+await app.StartAsync();
+
+var sender = app.Services.GetRequiredService<IRequestSender>();
+
+// There is no separate timeout parameter: limit the wait with a cancellation token.
+using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+requestTimeout.CancelAfter(TimeSpan.FromSeconds(5));
+
+var response = await sender.SendRequestAsync<GetUserRequest, UserResponse>(
+    new GetUserRequest { UserId = 42 },
+    virtualHost: configuration.VirtualHost,
+    cancellationToken: requestTimeout.Token);
+```
+
+Module registration uses the same handler registration call:
+
+```csharp
+public sealed class StartupModule : RunnableModule
+{
+    public override Type[] DependsModules => new[] { typeof(RedisBusModule) };
+
+    public override void Configure(IServiceCollection services)
+    {
+        services.ConfigureConsumers()
+            .AddConsumer<SampleConsumer>()
+            .AddRequestHandler<GetUserRequest, UserResponse, GetUserHandler>();
+    }
+}
+```
+
+Only one handler per request type is allowed in a process. Handler exceptions are returned to the
+requester as `RequestFailedException`; cancelling the token (including a timeout token created with
+`CancelAfter`) throws `OperationCanceledException`. There is no separate timeout parameter on
+`SendRequestAsync`: waiting is controlled solely by `cancellationToken`. The handler is not an
+`IMessageConsumer<T>` and is never invoked by the event/command loops. See
+[Request/Response details](Request-Response.md) for transport semantics.
+
+The package READMEs have full configuration and integration test instructions:
 [Messaging.Redis](../src/Messaging/Skidbladnir.Messaging.Redis/README.md),
 [Messaging.MongoDB](../src/Messaging/Skidbladnir.Messaging.MongoDB/README.md) and
 [Messaging.InMemory](../src/Messaging/Skidbladnir.Messaging.InMemory/README.md).

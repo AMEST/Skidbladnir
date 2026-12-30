@@ -21,6 +21,7 @@ namespace Skidbladnir.Messaging.InMemory.Tests
             var worker = Assert.IsAssignableFrom<BackgroundService>(
                 Assert.Single(provider.GetServices<IHostedService>()));
             Assert.Single(provider.GetServices<IMessageSender>());
+            Assert.Single(provider.GetServices<IRequestSender>());
 
             await provider.StartInMemoryBus();
             var initialExecution = worker.ExecuteTask;
@@ -45,6 +46,7 @@ namespace Skidbladnir.Messaging.InMemory.Tests
             var hostedService = Assert.Single(provider.GetServices<IHostedService>());
             Assert.IsType<ModuleRunner>(hostedService);
             Assert.Single(provider.GetServices<IMessageSender>());
+            Assert.Single(provider.GetServices<IRequestSender>());
         }
 
         [Fact]

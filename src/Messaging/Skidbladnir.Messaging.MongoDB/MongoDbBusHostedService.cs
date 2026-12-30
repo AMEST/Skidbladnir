@@ -10,14 +10,17 @@ namespace Skidbladnir.Messaging.MongoDB
     {
         private readonly MongoBus _bus;
         private readonly IEnumerable<IMongoConsumer> _consumers;
+        private readonly IEnumerable<IMongoRequestConsumer> _requestConsumers;
         private readonly SemaphoreSlim _lifecycle = new(1, 1);
         private CancellationTokenSource _subscriptionCancellation;
         private bool _started;
 
-        public MongoDbBusHostedService(MongoBus bus, IEnumerable<IMongoConsumer> consumers)
+        public MongoDbBusHostedService(MongoBus bus, IEnumerable<IMongoConsumer> consumers,
+            IEnumerable<IMongoRequestConsumer> requestConsumers)
         {
             _bus = bus;
             _consumers = consumers;
+            _requestConsumers = requestConsumers;
         }
 
         public override async Task StartAsync(CancellationToken cancellationToken)
@@ -28,6 +31,7 @@ namespace Skidbladnir.Messaging.MongoDB
                 if (_started)
                     return;
 
+                _bus.ValidateRequestConsumers(_requestConsumers);
                 _subscriptionCancellation = new CancellationTokenSource();
                 var subscriptionToken = _subscriptionCancellation.Token;
                 foreach (var consumer in _consumers)
@@ -56,7 +60,9 @@ namespace Skidbladnir.Messaging.MongoDB
 
         protected override Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            return _bus.ProcessCommands(_consumers, stoppingToken);
+            return Task.WhenAll(
+                _bus.ProcessCommands(_consumers, stoppingToken),
+                _bus.ProcessRequests(_requestConsumers, stoppingToken));
         }
 
         public override async Task StopAsync(CancellationToken cancellationToken)
