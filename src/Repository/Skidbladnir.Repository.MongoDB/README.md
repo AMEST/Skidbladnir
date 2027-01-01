@@ -12,11 +12,19 @@
 
 Implementing abstraction of repositories using MongoDB as a data store.
 
-The repository can work with one context, or with several (for example, to connect to two databases or to different servers).
-When you need to work with only one database, then you do not need to create a separate context, you can use the `AddMongoDbContext (string connectionString, bulder => {})` overload without `<TDbContext>`, in this case, the main MongoContext will be registered. But if you need to work with two or more databases, then you need to create an additional context (inherited from MongoContext) for each database.
+The repository can work with one context, or with several (for example, to connect to two databases
+or to different servers). When you need to work with only one database, use the non-generic
+`AddMongoDbContext(...)` registration and the `BaseMongoDbContext`. If you need to work with two or
+more databases, create an additional context per database (inherited from `BaseMongoDbContext`) and
+register it with `AddMongoDbContext<TDbContext>(...)`.
 
-Registration and configuration of entities for additional context can occur from the `AddMongoDbContext<TDbContext>(connectionString, builder => {})` method, as well as specifying the type of context through the `ConfigureMongoDbContext<TDbContext>(builder => {})` method to support entity registration, not included in this module or assembly.
-Registering and configuring entities for the main context is the same as for the additional one, but only without explicitly specifying `<TDbContext>`.
+`AddMongoDbContext` registers the context and entities for that context. Use
+`ConfigureMongoDbContext` if you need to add entity registrations to a context from another module
+or assembly. Entities must implement `IHasId<TId>`; `string`, `int`, `Guid` and other MongoDB
+BSON-supported identifier types are supported.
+
+MongoDB Server 4.4 or later is required. See the
+[migration guide](../../../docs/Migration-v2-to-v3.md#repository) for v2 → v3 changes.
 
 ### Install
 
@@ -33,19 +41,18 @@ Install-Package Skidbladnir.Repository.MongoDB
 Sample entity:
 
 ```c#
-public class FeedItem: IHasId<string>
+public class FeedItem : IHasId<string>
 {
-    public string Id {get; set;}
+    public string Id { get; set; }
     public string Title { get; set; }
     public string Link { get; set; }
     public string Description { get; set; }
     public DateTime PubDate { get; set; }
     public string ChannelName { get; set; }
 }
-
 ```
 
-Sample entity map:
+Sample entity map (optional when default collection naming is acceptable):
 
 ```c#
 public class FeedItemMap : EntityMapClass<FeedItem>
@@ -53,39 +60,80 @@ public class FeedItemMap : EntityMapClass<FeedItem>
     public FeedItemMap()
     {
         ToCollection("FeedItems");
-        MapId( x => x.Id);
+        MapId(x => x.Id);
     }
 }
 ```
 
-##### Registration
+#### Registration
 
-Next, we have two ways to register our context and entity:
-
-1. Registering the main context
-1. Registration of additional context
-
-In both cases, we will write the following in the module in ConfigureServices:
-Registering the main BaseMongoDbContext and the entity with configuration:
+Register the main `BaseMongoDbContext` and entities:
 
 ```c#
 public void ConfigureServices(IServiceCollection services)
 {
-    services.AddMongoDbContext("mongodb://user:password@mongodb/sampledb");
-    services.ConfigureMongoDbContect(builder =>{
-        builder.AddEntity<FeedItem, FeedItemMap>();
+    services.AddMongoDbContext(builder =>
+    {
+        builder
+            .UseConnectionString("mongodb://user:password@mongodb/sampledb")
+            .UseRetry(3)
+            .AddEntity<FeedItem, FeedItemMap>();
     });
 }
 ```
 
-Registration of an additional `ExampleMongoContext` (inherited from BaseMongoDbContext) with automatic entity configuration:
+Register an additional `ExampleMongoContext` (inherited from `BaseMongoDbContext`) with default
+entity mapping:
 
 ```c#
 public void ConfigureServices(IServiceCollection services)
 {
-    services.AddMongoDbContext<ExampleMongoContext>("mongodb://user:password@mongodb/sampledb2", 
-    builder =>{
-        builder.AddEntity<FeedItem>();
+    services.AddMongoDbContext<ExampleMongoContext>(builder =>
+    {
+        builder
+            .UseConnectionString("mongodb://user:password@mongodb/sampledb2")
+            .AddEntity<FeedItem>();
     });
 }
 ```
+
+Use `ConfigureMongoDbContext`/`ConfigureMongoDbContext<TDbContext>` when entities are registered
+separately from the context:
+
+```c#
+services.ConfigureMongoDbContext(builder => builder.AddEntity<FeedItem, FeedItemMap>());
+```
+
+#### Usage
+
+```c#
+public class FeedService
+{
+    private readonly IRepository<FeedItem> _repository;
+
+    public FeedService(IRepository<FeedItem> repository)
+    {
+        _repository = repository;
+    }
+
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        await _repository.Create(new FeedItem { Title = "first" }, cancellationToken);
+        await _repository.CreateAll(new[]
+        {
+            new FeedItem { Title = "second" },
+            new FeedItem { Title = "third" }
+        }, cancellationToken);
+
+        var items = await _repository.GetAll()
+            .Where(x => x.Title != null)
+            .ToListAsync(cancellationToken);
+
+        await _repository.DeleteAll(new[] { items[0] }, cancellationToken);
+        await _repository.DeleteAll(x => x.Title == "second", cancellationToken);
+    }
+}
+```
+
+`DeleteAll(IEnumerable<TEntity>)` sends one `DeleteManyAsync` with `$in`; `DeleteAll(filter)` also
+uses `DeleteManyAsync` and respects the configured retry count. `Update` uses upsert replace.

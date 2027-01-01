@@ -1,33 +1,73 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection.Repositories;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 
 namespace Skidbladnir.DataProtection.MongoDb
 {
-    internal class XmlRepository : IXmlRepository
+    internal sealed class XmlRepository : IXmlRepository
     {
-        private readonly MongoDbContext _context;
+        private const string DefaultKeyFieldName = nameof(DbXmlKey.Key);
+        private const string CamelCaseKeyFieldName = "key";
 
-        public XmlRepository(MongoDbContext context)
+        private readonly Lazy<IMongoCollection<DbXmlKey>> _collection;
+
+        public XmlRepository(Func<IMongoCollection<DbXmlKey>> getCollection)
         {
-            _context = context;
+            _collection = new Lazy<IMongoCollection<DbXmlKey>>(getCollection);
         }
-
-        internal IMongoCollection<DbXmlKey> Collection => _context.GetCollection();
 
         public IReadOnlyCollection<XElement> GetAllElements()
         {
-            return Collection.AsQueryable()
-                    .ToList()
-                    .Select(x => x.ToKeyXmlElement())
-                    .ToList();
+            var collection = _collection.Value;
+            var documentSerializer = (IBsonDocumentSerializer)collection.DocumentSerializer;
+            if (!documentSerializer.TryGetMemberSerializationInfo(DefaultKeyFieldName, out var keyField))
+                throw new InvalidOperationException("The MongoDB document serializer does not map DbXmlKey.Key.");
+
+            // Data Protection exposes a synchronous repository and refreshes the key ring itself.
+            return collection.Find(FilterDefinition<DbXmlKey>.Empty)
+                .Project(CreateKeyProjection(keyField.ElementName))
+                .ToEnumerable()
+                .Select(document => ReadElement(document, keyField))
+                .ToList();
+        }
+
+        internal static ProjectionDefinition<DbXmlKey, BsonDocument> CreateKeyProjection(string keyFieldName)
+        {
+            return new BsonDocument
+            {
+                [DefaultKeyFieldName] = 1,
+                [CamelCaseKeyFieldName] = 1,
+                [keyFieldName] = 1,
+                ["_id"] = 0
+            };
+        }
+
+        internal static XElement ReadElement(BsonDocument document, BsonSerializationInfo keyField)
+        {
+            var xml = document.GetValue(keyField.ElementName, BsonNull.Value);
+            if (xml.IsBsonNull)
+                xml = document.GetValue(DefaultKeyFieldName, BsonNull.Value);
+            if (xml.IsBsonNull)
+                xml = document.GetValue(CamelCaseKeyFieldName, BsonNull.Value);
+
+            if (xml.IsBsonNull)
+                throw new FormatException("The MongoDB Data Protection document is missing a key field containing XML.");
+
+            return XElement.Parse((string)keyField.DeserializeValue(xml), LoadOptions.PreserveWhitespace);
         }
 
         public void StoreElement(XElement element, string friendlyName)
         {
-            Collection.InsertOne(element.ToNewDbXmlKey());
+            _collection.Value.InsertOne(new DbXmlKey
+            {
+                KeyId = element.Attribute("id")?.Value,
+                Key = element.ToString(SaveOptions.DisableFormatting)
+            });
         }
     }
 }

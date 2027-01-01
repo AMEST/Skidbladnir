@@ -29,10 +29,18 @@ Install-Package Skidbladnir.Storage.GridFS
 ```c#
 public void ConfigureServices(IServiceCollection services)
 {
-    services.AddGridFsStorage(new GridFsStorageConfiguration(){ConnectionString = "mongodb://login:pass@localhost:27017/StorageGFTest?authSource=admin"});
-    service.AddHostedService<TestBackgroundService>(); //Add sample service
+    services.AddGridFsStorage(new GridFsStorageConfiguration
+    {
+        ConnectionString = "mongodb://login:pass@localhost:27017/StorageGFTest?authSource=admin"
+    });
+    services.AddHostedService<TestBackgroundService>(); // Add sample service
 }
 ```
+
+All `IStorage` methods accept an optional `CancellationToken`, and existence checks use
+`ExistsAsync(path, cancellationToken)`. Paths are normalized (both `/` and `\` separators,
+duplicate separators are collapsed). MongoDB Server 4.4+ is required. See the
+[migration guide](../../../docs/Migration-v2-to-v3.md#storage) for v2 → v3 changes.
 
 #### Resolve and use
 
@@ -47,7 +55,7 @@ public class TestBackgroundService : BackgroundService{
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var currentDir = await _storage.GetFilesAsync("");
+        var currentDir = await _storage.GetFilesAsync("", stoppingToken);
         _logger.LogInformation("Files in root dir");
         foreach (var fileInfo in currentDir)
         {

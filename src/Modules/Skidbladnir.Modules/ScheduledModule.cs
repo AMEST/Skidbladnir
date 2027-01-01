@@ -2,12 +2,17 @@
 using System.Threading;
 using System.Threading.Tasks;
 using Cronos;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Skidbladnir.Modules
 {
     public abstract class ScheduledModule : RunnableModule
     {
-        private readonly CancellationTokenSource _scheduleCancellationTokenSource = new CancellationTokenSource();
+        private readonly object _sync = new();
+        private CancellationTokenSource _scheduleCancellationTokenSource;
+        private Task _executingTask;
 
         /// <summary>
         /// Cron rule for running scheduled module
@@ -22,39 +27,89 @@ namespace Skidbladnir.Modules
         /// <inheritdoc />
         public override Task StartAsync(IServiceProvider provider, CancellationToken cancellationToken = default)
         {
-            Task.Run(async () =>
+            var fields = CronExpression?.Split((char[])null, StringSplitOptions.RemoveEmptyEntries) ?? Array.Empty<string>();
+            var cronExpression = fields.Length == 6
+                ? Cronos.CronExpression.Parse(CronExpression, CronFormat.IncludeSeconds)
+                : Cronos.CronExpression.Parse(CronExpression);
+            lock (_sync)
             {
-                var cronExpression = Cronos.CronExpression.Parse(CronExpression);
-                var nextExecutionDelay = GetDelayBeforeNextExecution(cronExpression);
-                while (!_scheduleCancellationTokenSource.Token.IsCancellationRequested)
-                {
-                    await Task.Delay(nextExecutionDelay, _scheduleCancellationTokenSource.Token);
+                if (_executingTask != null && !_executingTask.IsCompleted)
+                    throw new InvalidOperationException(
+                        $"Scheduled module {GetType().Name} is already running");
 
-                    await ExecuteAsync(provider, _scheduleCancellationTokenSource.Token);
+                _scheduleCancellationTokenSource?.Dispose();
+                _scheduleCancellationTokenSource = new CancellationTokenSource();
+                var token = _scheduleCancellationTokenSource.Token;
+                _executingTask = Task.Run(() => RunAsync(provider, cronExpression, token), token);
+            }
 
-                    nextExecutionDelay = GetDelayBeforeNextExecution(cronExpression);
-                }
-            }, cancellationToken);
             return Task.CompletedTask;
         }
 
         /// <inheritdoc />
-        public override Task StopAsync(CancellationToken cancellationToken = default)
+        public override async Task StopAsync(CancellationToken cancellationToken = default)
         {
-            _scheduleCancellationTokenSource.Cancel();
-            return Task.CompletedTask;
+            Task task;
+            CancellationTokenSource cts;
+            lock (_sync)
+            {
+                task = _executingTask;
+                cts = _scheduleCancellationTokenSource;
+                _executingTask = null;
+                _scheduleCancellationTokenSource = null;
+            }
+
+            if (cts == null)
+                return;
+
+            try
+            {
+                cts.Cancel();
+                if (task != null)
+                    await Task.WhenAny(task, Task.Delay(Timeout.Infinite, cancellationToken)).ConfigureAwait(false);
+            }
+            finally
+            {
+                cts.Dispose();
+            }
         }
 
-        private static TimeSpan GetDelayBeforeNextExecution(CronExpression expression)
+        private async Task RunAsync(IServiceProvider provider, CronExpression cronExpression, CancellationToken token)
         {
-            var nextOccureTime = expression.GetNextOccurrence(DateTime.UtcNow);
-            if (nextOccureTime == null)
-                return TimeSpan.Zero;
+            var logger = provider?.GetService<ILoggerFactory>()?.CreateLogger(GetType()) ?? NullLogger.Instance;
+            try
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    var nextOccurrence = cronExpression.GetNextOccurrence(DateTime.UtcNow);
+                    if (nextOccurrence == null)
+                    {
+                        logger.LogInformation("Scheduled module {Module} has no next occurrence and will stop",
+                            GetType());
+                        break;
+                    }
 
-            var nextExecutionTime = nextOccureTime - DateTime.UtcNow;
-            return nextExecutionTime.Value >= TimeSpan.Zero
-                ? nextExecutionTime.Value
-                : TimeSpan.Zero;
+                    var delay = nextOccurrence.Value - DateTime.UtcNow;
+                    if (delay > TimeSpan.Zero)
+                        await Task.Delay(delay, token).ConfigureAwait(false);
+
+                    try
+                    {
+                        await ExecuteAsync(provider, token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (Exception e)
+                    {
+                        logger.LogError(e, "Error executing scheduled module {Module}", GetType());
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+            }
         }
     }
 }

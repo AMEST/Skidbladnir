@@ -91,22 +91,35 @@ namespace Skidbladnir.Modules
         internal static Module[] GetModulesRecursively(Type moduleType)
         {
             var modules = new List<Module>();
+            var visited = new HashSet<Type>();
+            var visiting = new HashSet<Type>();
+            CollectModules(moduleType, modules, visited, visiting);
+            return modules.ToArray();
+        }
+
+        private static void CollectModules(Type moduleType, List<Module> modules, HashSet<Type> visited,
+            HashSet<Type> visiting)
+        {
+            if (moduleType == null)
+                throw new ModuleInitializeException($"Тип модуля не может быть null");
             if (!typeof(Module).IsAssignableFrom(moduleType))
                 throw new ModuleInitializeException(
                     $"Тип {moduleType.Name} не является наследником {typeof(Module).Name}");
+            if (visited.Contains(moduleType))
+                return;
+            if (!visiting.Add(moduleType))
+                throw new ModuleInitializeException($"Обнаружена циклическая зависимость модулей: {moduleType.Name}");
 
             var module = (Module) Activator.CreateInstance(moduleType);
-            modules.Add(module);
-            if (module.DependsModules == null)
-                return modules.ToArray();
-
-            foreach (var dependedModule in module.DependsModules)
+            if (module.DependsModules != null)
             {
-                var rModules = GetModulesRecursively(dependedModule);
-                modules.AddRange(rModules.Where(rm => modules.All(am => rm.GetType() != am.GetType())));
+                foreach (var dependedModule in module.DependsModules)
+                    CollectModules(dependedModule, modules, visited, visiting);
             }
 
-            return modules.ToArray();
+            visiting.Remove(moduleType);
+            if (visited.Add(moduleType))
+                modules.Add(module);
         }
 
         private static IHostedService GetModuleRunner(IServiceProvider provider)

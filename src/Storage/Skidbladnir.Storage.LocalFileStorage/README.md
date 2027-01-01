@@ -28,10 +28,15 @@ Install-Package Skidbladnir.Storage.LocalFileStorage
 ```c#
 public void ConfigureServices(IServiceCollection services)
 {
-    services.AddLocalFsStorage(new LocalFsStorageConfiguration(){Path ="c:\\file_storage"});
-    service.AddHostedService<TestBackgroundService>(); //Add sample service
+    services.AddLocalFsStorage(new LocalFsStorageConfiguration { Path = "c:\\file_storage" });
+    services.AddHostedService<TestBackgroundService>(); // Add sample service
 }
 ```
+
+All `IStorage` methods accept an optional `CancellationToken`. File existence is checked with
+`ExistsAsync(path, cancellationToken)`. Paths are normalized and resolved inside the configured
+storage root; traversal sequences and absolute-looking paths cannot escape it. See the
+[migration guide](../../../docs/Migration-v2-to-v3.md#storage) for v2 → v3 changes.
 
 #### Resolve and use
 
@@ -46,7 +51,7 @@ public class TestBackgroundService : BackgroundService{
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var currentDir = await _localStorage.GetFilesAsync("");
+        var currentDir = await _localStorage.GetFilesAsync("", stoppingToken);
         _logger.LogInformation("Files in root dir");
         foreach (var fileInfo in currentDir)
         {

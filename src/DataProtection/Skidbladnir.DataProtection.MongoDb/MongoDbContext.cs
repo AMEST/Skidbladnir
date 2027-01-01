@@ -3,34 +3,31 @@ using MongoDB.Driver;
 
 namespace Skidbladnir.DataProtection.MongoDb
 {
-    internal class MongoDbContext
+    internal sealed class MongoDbContext : IDisposable
     {
-        private readonly DataProtectionMongoModuleConfiguration _configuration;
-        private readonly MongoUrl _url;
-        private readonly Lazy<IMongoClient> _client;
-        private readonly Lazy<IMongoDatabase> _db;
+        private readonly MongoClient _client;
 
         public MongoDbContext(DataProtectionMongoModuleConfiguration configuration)
         {
-            _configuration = configuration;
-            _url = MongoUrl.Create(_configuration.ConnectionString);
-            _client = new Lazy<IMongoClient>(CreateClient);
-            _db = new Lazy<IMongoDatabase>(GetDataBase);
+            var url = MongoUrl.Create(configuration.ConnectionString);
+            var collectionName = configuration.CollectionName ?? DataProtectionMongoModuleConfiguration.DefaultCollectionName;
+            _client = new MongoClient(url);
+            try
+            {
+                Collection = _client.GetDatabase(url.DatabaseName).GetCollection<DbXmlKey>(collectionName);
+            }
+            catch
+            {
+                _client.Dispose();
+                throw;
+            }
         }
 
-        public IMongoCollection<DbXmlKey> GetCollection()
-        {
-            return _db.Value.GetCollection<DbXmlKey>(_configuration.CollectionName ?? "dataProtection");
-        }
+        public IMongoCollection<DbXmlKey> Collection { get; }
 
-        private IMongoClient CreateClient()
+        public void Dispose()
         {
-            return new MongoClient(_url);
-        }
-
-        private IMongoDatabase GetDataBase()
-        {
-            return _client.Value.GetDatabase(_url.DatabaseName);
+            _client.Dispose();
         }
     }
 }

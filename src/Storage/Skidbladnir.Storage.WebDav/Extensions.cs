@@ -1,10 +1,13 @@
 ﻿using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 using Skidbladnir.Storage.Abstractions;
 using WebDav;
 using FileInfo = Skidbladnir.Storage.Abstractions.FileInfo;
+
+[assembly: InternalsVisibleTo("Skidbladnir.Storage.Tests")]
 
 namespace Skidbladnir.Storage.WebDav
 {

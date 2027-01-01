@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Skidbladnir.Utility.Common
@@ -15,62 +16,55 @@ namespace Skidbladnir.Utility.Common
         /// <param name="input">Stream</param>
         public static byte[] ReadAllBytes(this Stream input)
         {
+            ArgumentNullException.ThrowIfNull(input);
             if (!input.CanRead)
                 throw new ArgumentException("Stream is not readable", nameof(input));
 
             if (input is MemoryStream memoryStream)
             {
-                if (memoryStream.TryGetBuffer(out var buffer) 
-                    && buffer.Array != null 
-                    && buffer.Offset == 0 
-                    && buffer.Count == memoryStream.Length)
-                    return buffer.Array;
+                if (memoryStream.TryGetBuffer(out var buffer))
+                    return buffer.AsSpan().ToArray();
 
                 return memoryStream.ToArray();
             }
 
-            var inputStreamLength = TryGetStreamLength(input);
-            using (memoryStream = new MemoryStream(inputStreamLength))
-            {
-                input.CopyTo(memoryStream);
-                return inputStreamLength == 0 ? memoryStream.ToArray() : memoryStream.GetBuffer();
-            }
+            using var result = new MemoryStream(TryGetStreamLength(input));
+            input.CopyTo(result);
+            return result.ToArray();
         }
 
         /// <summary>
         ///     Read all bytes from stream to memory
         /// </summary>
         /// <param name="input">Stream</param>
-        public static async Task<byte[]> ReadAllBytesAsync(this Stream input)
+        /// <param name="cancellationToken">Cancellation token</param>
+        public static async Task<byte[]> ReadAllBytesAsync(this Stream input,
+            CancellationToken cancellationToken = default)
         {
+            ArgumentNullException.ThrowIfNull(input);
             if (!input.CanRead)
                 throw new ArgumentException("Stream is not readable", nameof(input));
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (input is MemoryStream memoryStream)
             {
-                if (memoryStream.TryGetBuffer(out var buffer)
-                    && buffer.Array != null
-                    && buffer.Offset == 0
-                    && buffer.Count == memoryStream.Length)
-                    return buffer.Array;
+                if (memoryStream.TryGetBuffer(out var buffer))
+                    return buffer.AsSpan().ToArray();
 
                 return memoryStream.ToArray();
             }
 
-            var inputStreamLength = TryGetStreamLength(input);
-            using (memoryStream = new MemoryStream(inputStreamLength))
-            {
-                await input.CopyToAsync(memoryStream)
-                    .ConfigureAwait(false);
-                return inputStreamLength == 0 ? memoryStream.ToArray() : memoryStream.GetBuffer();
-            }
+            using var result = new MemoryStream(TryGetStreamLength(input));
+            await input.CopyToAsync(result, cancellationToken).ConfigureAwait(false);
+            return result.ToArray();
         }
 
         private static int TryGetStreamLength(Stream input)
         {
             try
             {
-                return (int) input.Length;
+                var length = input.Length;
+                return length > int.MaxValue ? int.MaxValue : (int)length;
             }
             catch (NotSupportedException)
             {
@@ -78,5 +72,4 @@ namespace Skidbladnir.Utility.Common
             }
         }
     }
-
 }

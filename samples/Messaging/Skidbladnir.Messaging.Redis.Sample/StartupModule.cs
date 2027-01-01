@@ -1,6 +1,7 @@
 ﻿using System;
 using Microsoft.Extensions.DependencyInjection;
 using Skidbladnir.Messaging.Redis.Sample.Consumers;
+using Skidbladnir.Messaging.Redis.Sample.Entities;
 using Skidbladnir.Modules;
 
 namespace Skidbladnir.Messaging.Redis.Sample
@@ -13,7 +14,8 @@ namespace Skidbladnir.Messaging.Redis.Sample
         {
             services.ConfigureConsumers()
                 .AddConsumer<CommandConsumer>()
-                .AddConsumer<DateTimeConsumer>();
+                .AddConsumer<DateTimeConsumer>()
+                .AddRequestHandler<GetDateTimeRequest, DateTimeResponse, GetDateTimeRequestHandler>();
         }
     }
 }

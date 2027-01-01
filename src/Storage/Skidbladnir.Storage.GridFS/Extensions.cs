@@ -1,7 +1,10 @@
 ﻿using System;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Driver.GridFS;
 using Skidbladnir.Storage.Abstractions;
+
+[assembly: InternalsVisibleTo("Skidbladnir.Storage.Tests")]
 
 namespace Skidbladnir.Storage.GridFS
 {
@@ -36,10 +39,9 @@ namespace Skidbladnir.Storage.GridFS
             if (string.IsNullOrWhiteSpace(path))
                 return "/";
 
-            var normilizedPath = path.Replace("\\", "/").Replace("//","/");
-            return path.StartsWith("/")
-                ? normilizedPath
-                : $"/{normilizedPath}";
+            var normalizedPath = string.Join("/",
+                path.Replace("\\", "/").Split('/', StringSplitOptions.RemoveEmptyEntries));
+            return $"/{normalizedPath}";
         }
 
         internal static FileInfo ToFileInfo(this GridFSFileInfo info)

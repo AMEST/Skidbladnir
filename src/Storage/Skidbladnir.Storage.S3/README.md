@@ -29,15 +29,21 @@ Install-Package Skidbladnir.Storage.S3
 ```c#
 public void ConfigureServices(IServiceCollection services)
 {
-    services.AddS3Storage(new S3StorageConfiguration(){
+    services.AddS3Storage(new S3StorageConfiguration
+    {
         ServiceUrl = "https://minio.local/",
         AccessKey = "accesskey",
         SecretKey = "secretkey",
         Bucket = "Service-Files"
-        });
-    service.AddHostedService<TestBackgroundService>(); //Add sample service
+    });
+    services.AddHostedService<TestBackgroundService>(); // Add sample service
 }
 ```
+
+All `IStorage` methods accept an optional `CancellationToken`, and existence checks use
+`ExistsAsync(path, cancellationToken)`. Paths are normalized consistently (`\` and repeated `/`
+are collapsed). S3 uses AWS SDK for .NET 4; see the
+[migration guide](../../../docs/Migration-v2-to-v3.md#storage) for v2 → v3 changes.
 
 #### Resolve and use
 
@@ -52,7 +58,7 @@ public class TestBackgroundService : BackgroundService{
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var currentDir = await _storage.GetFilesAsync("");
+        var currentDir = await _storage.GetFilesAsync("", stoppingToken);
         _logger.LogInformation("Files in root dir");
         foreach (var fileInfo in currentDir)
         {

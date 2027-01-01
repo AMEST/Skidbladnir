@@ -13,3 +13,7 @@ In computing, a distributed cache is an extension of the traditional concept of 
 ### Cache implementation
 
 1. [MongoDB Distributed cache](Skidbladnir.Caching.Distributed.MongoDB/README.md) - Distributed Cache implementation using mongodb as storage
+
+See [Examples](../../docs/Examples.md#caching), the
+[Migration guide](../../docs/Migration-v2-to-v3.md#caching) and the
+[Caching sample](../../samples/Caching/Skidbladnir.Caching.Sample/Program.cs).

@@ -29,14 +29,19 @@ Install-Package Skidbladnir.Storage.WebDav
 ```c#
 public void ConfigureServices(IServiceCollection services)
 {
-    services.AddWebDavStorage(new WebDavStorageConfiguration(){
+    services.AddWebDavStorage(new WebDavStorageConfiguration
+    {
         Address = "https://my-webdav/",
         Username = "User",
         Password = "Pass"
-        });
-    service.AddHostedService<TestBackgroundService>(); //Add sample service
+    });
+    services.AddHostedService<TestBackgroundService>(); // Add sample service
 }
 ```
+
+All `IStorage` methods accept an optional `CancellationToken`, and existence checks use
+`ExistsAsync(path, cancellationToken)`. See the
+[migration guide](../../../docs/Migration-v2-to-v3.md#storage) for v2 → v3 changes.
 
 #### Resolve and use
 
@@ -51,7 +56,7 @@ public class TestBackgroundService : BackgroundService{
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var currentDir = await _storage.GetFilesAsync("");
+        var currentDir = await _storage.GetFilesAsync("", stoppingToken);
         _logger.LogInformation("Files in root dir");
         foreach (var fileInfo in currentDir)
         {

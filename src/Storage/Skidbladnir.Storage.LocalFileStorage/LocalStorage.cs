@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Skidbladnir.Storage.Abstractions;
 using FileInfo = Skidbladnir.Storage.Abstractions.FileInfo;
@@ -11,27 +11,34 @@ namespace Skidbladnir.Storage.LocalFileStorage
     internal class LocalStorage<TStorageInfo> : IStorage<TStorageInfo> where TStorageInfo : LocalStorageInfo
     {
         private readonly TStorageInfo _storageInfo;
+        private readonly string _rootPath;
 
         public LocalStorage(TStorageInfo storageInfo)
         {
-            _storageInfo = storageInfo;
-            if (!Directory.Exists(_storageInfo.StoragePath))
-                Directory.CreateDirectory(_storageInfo.StoragePath);
+            _storageInfo = storageInfo ?? throw new ArgumentNullException(nameof(storageInfo));
+            if (string.IsNullOrWhiteSpace(storageInfo.StoragePath))
+                throw new ArgumentException("Storage path is required", nameof(storageInfo));
+
+            _rootPath = Path.GetFullPath(storageInfo.StoragePath);
+            if (!Directory.Exists(_rootPath))
+                Directory.CreateDirectory(_rootPath);
         }
 
-        public Task<FileInfo[]> GetFilesAsync(string path)
+        public Task<FileInfo[]> GetFilesAsync(string path, CancellationToken cancellationToken = default)
         {
             if (path == null)
                 throw new ArgumentNullException(nameof(path), "Can't be null");
+            cancellationToken.ThrowIfCancellationRequested();
 
-            var fullPath = Path.Combine(_storageInfo.StoragePath, path.EscapePath());
+            var fullPath = ResolvePath(path);
             if (!Directory.Exists(fullPath))
-                return Task.FromResult(new FileInfo[0]);
+                return Task.FromResult(Array.Empty<FileInfo>());
 
             var fileNames = Directory.GetFiles(fullPath, "*", SearchOption.AllDirectories);
-            var fileInfoList = new List<FileInfo>();
+            var fileInfoList = new List<FileInfo>(fileNames.Length);
             foreach (var fileName in fileNames)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var localFileInfo = new System.IO.FileInfo(fileName);
                 fileInfoList.Add(localFileInfo.ToFileInfo(_storageInfo));
             }
@@ -39,12 +46,13 @@ namespace Skidbladnir.Storage.LocalFileStorage
             return Task.FromResult(fileInfoList.ToArray());
         }
 
-        public Task<FileInfo> GetFileAsync(string pathToFile)
+        public Task<FileInfo> GetFileAsync(string pathToFile, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(pathToFile))
                 throw new ArgumentNullException(nameof(pathToFile), "Can't be null or empty");
+            cancellationToken.ThrowIfCancellationRequested();
 
-            var fullPath = Path.Combine(_storageInfo.StoragePath, pathToFile.EscapePath());
+            var fullPath = ResolvePath(pathToFile);
             if (!File.Exists(fullPath))
                 throw new FileNotFoundException("File not found", fullPath);
 
@@ -53,57 +61,59 @@ namespace Skidbladnir.Storage.LocalFileStorage
             return Task.FromResult(fileInfo);
         }
 
-        public Task CopyAsync(string srcPath, string destPath)
+        public Task CopyAsync(string srcPath, string destPath, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(srcPath))
                 throw new ArgumentNullException(nameof(srcPath), "Can't be null or empty");
 
             if (string.IsNullOrWhiteSpace(destPath))
                 throw new ArgumentNullException(nameof(destPath), "Can't be null or empty");
+            cancellationToken.ThrowIfCancellationRequested();
 
-            var srcFullPath = Path.Combine(_storageInfo.StoragePath, srcPath.EscapePath());
-            var destFullPath = Path.Combine(_storageInfo.StoragePath, destPath.EscapePath());
+            var srcFullPath = ResolvePath(srcPath);
+            var destFullPath = ResolvePath(destPath);
             if (!File.Exists(srcFullPath))
                 throw new FileNotFoundException("File not found", srcFullPath);
 
-            if (!Directory.Exists(destFullPath.GetPathWithoutFileName()))
-                Directory.CreateDirectory(destFullPath.GetPathWithoutFileName());
+            var destDirectory = Path.GetDirectoryName(destFullPath);
+            if (!string.IsNullOrEmpty(destDirectory) && !Directory.Exists(destDirectory))
+                Directory.CreateDirectory(destDirectory);
 
             File.Copy(srcFullPath, destFullPath, true);
 
             return Task.CompletedTask;
         }
 
-        public Task MoveAsync(string srcPath, string destPath)
+        public Task MoveAsync(string srcPath, string destPath, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(srcPath))
                 throw new ArgumentNullException(nameof(srcPath), "Can't be null or empty");
 
             if (string.IsNullOrWhiteSpace(destPath))
                 throw new ArgumentNullException(nameof(destPath), "Can't be null or empty");
+            cancellationToken.ThrowIfCancellationRequested();
 
-            var srcFullPath = Path.Combine(_storageInfo.StoragePath, srcPath.EscapePath());
-            var destFullPath = Path.Combine(_storageInfo.StoragePath, destPath.EscapePath());
+            var srcFullPath = ResolvePath(srcPath);
+            var destFullPath = ResolvePath(destPath);
             if (!File.Exists(srcFullPath))
                 throw new FileNotFoundException("File not found", srcFullPath);
 
-            if (!Directory.Exists(destFullPath.GetPathWithoutFileName()))
-                Directory.CreateDirectory(destFullPath.GetPathWithoutFileName());
+            var destDirectory = Path.GetDirectoryName(destFullPath);
+            if (!string.IsNullOrEmpty(destDirectory) && !Directory.Exists(destDirectory))
+                Directory.CreateDirectory(destDirectory);
 
-            if (File.Exists(destFullPath))
-                File.Delete(destFullPath);
-
-            File.Move(srcFullPath, destFullPath);
+            File.Move(srcFullPath, destFullPath, true);
 
             return Task.CompletedTask;
         }
 
-        public Task DeleteAsync(string pathToFile)
+        public Task DeleteAsync(string pathToFile, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(pathToFile))
                 throw new ArgumentNullException(nameof(pathToFile), "Can't be null or empty");
+            cancellationToken.ThrowIfCancellationRequested();
 
-            var fullPath = Path.Combine(_storageInfo.StoragePath, pathToFile.EscapePath());
+            var fullPath = ResolvePath(pathToFile);
             if (!File.Exists(fullPath))
                 throw new FileNotFoundException("File not found", fullPath);
 
@@ -112,53 +122,80 @@ namespace Skidbladnir.Storage.LocalFileStorage
             return Task.CompletedTask;
         }
 
-        public Task<bool> Exist(string path)
+        public Task<bool> ExistsAsync(string path, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(path))
                 throw new ArgumentNullException(nameof(path), "Can't be null or empty");
+            cancellationToken.ThrowIfCancellationRequested();
 
-            var fullPath = Path.Combine(_storageInfo.StoragePath, path.EscapePath());
+            var fullPath = ResolvePath(path);
 
             return Task.FromResult(File.Exists(fullPath));
         }
 
-        public async Task<FileInfo> UploadFileAsync(Stream stream, string pathToFile)
+        public async Task<FileInfo> UploadFileAsync(Stream stream, string pathToFile,
+            CancellationToken cancellationToken = default)
         {
             if (stream == null)
                 throw new ArgumentNullException(nameof(stream), "Can't be null");
 
             if (string.IsNullOrWhiteSpace(pathToFile))
                 throw new ArgumentNullException(nameof(pathToFile), "Can't be null or empty");
+            cancellationToken.ThrowIfCancellationRequested();
 
-            var fullPath = Path.Combine(_storageInfo.StoragePath, pathToFile.EscapePath());
+            var fullPath = ResolvePath(pathToFile);
 
-            if (!Directory.Exists(fullPath.GetPathWithoutFileName()))
-                Directory.CreateDirectory(fullPath.GetPathWithoutFileName());
+            var directory = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+                Directory.CreateDirectory(directory);
 
-            if (File.Exists(fullPath))
-                File.Delete(fullPath);
-
-            using (var fileStream = File.Create(fullPath))
+            await using (var fileStream = new FileStream(fullPath, FileMode.Create, FileAccess.Write,
+                             FileShare.None, 4096, useAsync: true))
             {
-                await stream.CopyToAsync(fileStream);
+                await stream.CopyToAsync(fileStream, cancellationToken).ConfigureAwait(false);
             }
 
-            return new FileInfo(pathToFile.EscapePath().StripPath(), stream.Length, DateTime.UtcNow);
+            var localFileInfo = new System.IO.FileInfo(fullPath);
+            return localFileInfo.ToFileInfo(_storageInfo);
         }
 
-        public Task<DownloadResult> DownloadFileAsync(string pathToFile)
+        public Task<DownloadResult> DownloadFileAsync(string pathToFile,
+            CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(pathToFile))
                 throw new ArgumentNullException(nameof(pathToFile), "Can't be null or empty");
+            cancellationToken.ThrowIfCancellationRequested();
 
-            var fullPath = Path.Combine(_storageInfo.StoragePath, pathToFile.EscapePath());
+            var fullPath = ResolvePath(pathToFile);
 
             if (!File.Exists(fullPath))
                 throw new FileNotFoundException("File not found", fullPath);
 
             var localFileInfo = new System.IO.FileInfo(fullPath);
-            var fileInfo =localFileInfo.ToFileInfo(_storageInfo);
-            return Task.FromResult(new DownloadResult(fileInfo, localFileInfo.OpenRead()));
+            var fileInfo = localFileInfo.ToFileInfo(_storageInfo);
+            return Task.FromResult(new DownloadResult(fileInfo,
+                new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read)));
+        }
+
+        private string ResolvePath(string path)
+        {
+            var root = _rootPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (root.Length == 0)
+                root = Path.DirectorySeparatorChar.ToString();
+
+            var prefix = root == Path.DirectorySeparatorChar.ToString()
+                ? root
+                : root + Path.DirectorySeparatorChar;
+            var resolved = Path.GetFullPath(Path.Combine(_rootPath, path.EscapePath() ?? string.Empty));
+            var comparison = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+
+            if (!string.Equals(resolved, root, comparison) &&
+                !resolved.StartsWith(prefix, comparison))
+                throw new UnauthorizedAccessException($"Path `{path}` is outside the storage root");
+
+            return resolved;
         }
     }
 }

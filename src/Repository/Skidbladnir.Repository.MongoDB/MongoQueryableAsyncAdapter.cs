@@ -4,7 +4,6 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
-using MongoDB.Driver;
 using MongoDB.Driver.Linq;
 using Skidbladnir.Repository.Abstractions;
 
@@ -15,39 +14,32 @@ namespace Skidbladnir.Repository.MongoDB
         /// <inheritdoc />
         public Task<List<T>> ToListAsync<T>(IQueryable<T> query)
         {
-            var mongoQueryable = GetMongoQueryable(query);
-
-            return IAsyncCursorSourceExtensions.ToListAsync(mongoQueryable);
+            return MongoQueryable.ToListAsync(query);
         }
 
         /// <inheritdoc />
         public Task<List<T>> ToListAsync<T>(IQueryable<T> query, CancellationToken cancellationToken)
         {
-            var mongoQueryable = GetMongoQueryable(query);
-            return IAsyncCursorSourceExtensions.ToListAsync(mongoQueryable, cancellationToken);
+            return MongoQueryable.ToListAsync(query, cancellationToken);
         }
 
         /// <inheritdoc />
         public async Task<T[]> ToArrayAsync<T>(IQueryable<T> query)
         {
-            var mongoQueryable = GetMongoQueryable(query);
-            return (await IAsyncCursorSourceExtensions.ToListAsync(mongoQueryable)).ToArray();
+            return (await MongoQueryable.ToListAsync(query)).ToArray();
         }
 
         /// <inheritdoc />
         public async Task<T[]> ToArrayAsync<T>(IQueryable<T> query, CancellationToken cancellationToken)
         {
-            var mongoQueryable = GetMongoQueryable(query);
-            return (await IAsyncCursorSourceExtensions.ToListAsync(mongoQueryable, cancellationToken)).ToArray();
+            return (await MongoQueryable.ToListAsync(query, cancellationToken)).ToArray();
         }
 
         /// <inheritdoc />
         public async Task<Dictionary<TKey, TSource>> ToDictionaryAsync<TSource, TKey>(IQueryable<TSource> query,
             Func<TSource, TKey> keySelector)
         {
-            var mongoQueryable = GetMongoQueryable(query);
-
-            var list = await IAsyncCursorSourceExtensions.ToListAsync(mongoQueryable);
+            var list = await MongoQueryable.ToListAsync(query);
 
             return list.ToDictionary(keySelector);
         }
@@ -56,9 +48,7 @@ namespace Skidbladnir.Repository.MongoDB
         public async Task<Dictionary<TKey, TSource>> ToDictionaryAsync<TSource, TKey>(IQueryable<TSource> query,
             Func<TSource, TKey> keySelector, CancellationToken cancellationToken)
         {
-            var mongoQueryable = GetMongoQueryable(query);
-
-            var list = await IAsyncCursorSourceExtensions.ToListAsync(mongoQueryable, cancellationToken);
+            var list = await MongoQueryable.ToListAsync(query, cancellationToken);
 
             return list.ToDictionary(keySelector);
         }
@@ -67,9 +57,7 @@ namespace Skidbladnir.Repository.MongoDB
         public async Task<Dictionary<TKey, TElement>> ToDictionaryAsync<TSource, TKey, TElement>(
             IQueryable<TSource> query, Func<TSource, TKey> keySelector, Func<TSource, TElement> elementSelector)
         {
-            var mongoQueryable = GetMongoQueryable(query);
-
-            var list = await IAsyncCursorSourceExtensions.ToListAsync(mongoQueryable);
+            var list = await MongoQueryable.ToListAsync(query);
 
             return list.ToDictionary(keySelector, elementSelector);
         }
@@ -79,9 +67,7 @@ namespace Skidbladnir.Repository.MongoDB
             IQueryable<TSource> query, Func<TSource, TKey> keySelector, Func<TSource, TElement> elementSelector,
             CancellationToken cancellationToken)
         {
-            var mongoQueryable = GetMongoQueryable(query);
-
-            var list = await IAsyncCursorSourceExtensions.ToListAsync(mongoQueryable, cancellationToken);
+            var list = await MongoQueryable.ToListAsync(query, cancellationToken);
 
             return list.ToDictionary(keySelector, elementSelector);
         }
@@ -89,70 +75,54 @@ namespace Skidbladnir.Repository.MongoDB
         /// <inheritdoc />
         public Task<T> FirstOrDefaultAsync<T>(IQueryable<T> query)
         {
-            var mongoQueryable = GetMongoQueryable(query);
-
-            return mongoQueryable.FirstOrDefaultAsync();
+            return MongoQueryable.FirstOrDefaultAsync(query);
         }
 
         /// <inheritdoc />
         public Task<T> FirstOrDefaultAsync<T>(IQueryable<T> query, CancellationToken cancellationToken)
         {
-            var mongoQueryable = GetMongoQueryable(query);
-
-            return mongoQueryable.FirstOrDefaultAsync(cancellationToken);
+            return MongoQueryable.FirstOrDefaultAsync(query, cancellationToken);
         }
 
         /// <inheritdoc />
         public Task<T> FirstOrDefaultAsync<T>(IQueryable<T> query, Expression<Func<T, bool>> filter)
         {
-            var mongoQueryable = GetMongoQueryable(query);
-
-            return mongoQueryable.FirstOrDefaultAsync(filter);
+            return MongoQueryable.FirstOrDefaultAsync(query, filter);
         }
 
         /// <inheritdoc />
         public Task<T> FirstOrDefaultAsync<T>(IQueryable<T> query, Expression<Func<T, bool>> filter,
             CancellationToken cancellationToken)
         {
-            var mongoQueryable = GetMongoQueryable(query);
-
-            return mongoQueryable.FirstOrDefaultAsync(filter, cancellationToken);
+            return MongoQueryable.FirstOrDefaultAsync(query, filter, cancellationToken);
         }
 
         /// <inheritdoc />
         public Task<int> CountAsync<T>(IQueryable<T> query,
             CancellationToken cancellationToken = default(CancellationToken))
         {
-            var mongoQueryable = GetMongoQueryable(query);
-
-            return mongoQueryable.CountAsync(cancellationToken);
+            return MongoQueryable.CountAsync(query, cancellationToken);
         }
 
         /// <inheritdoc />
         public Task<int> CountAsync<T>(IQueryable<T> query, Expression<Func<T, bool>> predicate,
             CancellationToken cancellationToken = default(CancellationToken))
         {
-            var mongoQueryable = GetMongoQueryable(query);
-
-            return mongoQueryable.CountAsync(predicate, cancellationToken);
+            return MongoQueryable.CountAsync(query, predicate, cancellationToken);
         }
 
         /// <inheritdoc />
         public Task<bool> AnyAsync<T>(IQueryable<T> query,
             CancellationToken cancellationToken = default(CancellationToken))
         {
-            var mongoQueryable = GetMongoQueryable(query);
-
-            return IAsyncCursorSourceExtensions.AnyAsync(mongoQueryable, cancellationToken);
+            return MongoQueryable.AnyAsync(query, cancellationToken);
         }
 
         /// <inheritdoc />
         public Task<bool> AnyAsync<T>(IQueryable<T> query, Expression<Func<T, bool>> predicate,
             CancellationToken cancellationToken = default(CancellationToken))
         {
-            var mongoQueryable = GetMongoQueryable(query);
-
-            return mongoQueryable.AnyAsync(predicate, cancellationToken);
+            return MongoQueryable.AnyAsync(query, predicate, cancellationToken);
         }
 
         /// <inheritdoc />
@@ -171,12 +141,7 @@ namespace Skidbladnir.Repository.MongoDB
         /// <inheritdoc />
         public bool IsQueryableSupported<T>(IQueryable<T> query)
         {
-            return query is IMongoQueryable<T>;
-        }
-
-        private static IMongoQueryable<T> GetMongoQueryable<T>(IQueryable<T> query)
-        {
-            return (IMongoQueryable<T>)query;
+            return query?.Provider is IMongoQueryProvider;
         }
 
     }

@@ -1,21 +1,18 @@
 ﻿using Microsoft.EntityFrameworkCore;
-using Skidbladnir.Repository.Abstractions;
 
 namespace Skidbladnir.Repository.EntityFrameworkCore
 {
     public interface IContextBuilder<TContext> where TContext : DbContext
     {
         /// <summary>
-        /// Добавление сущности
+        /// Register entity with default configuration and repository in IoC container
         /// </summary>
-        IContextBuilder<TContext> AddEntity<TEntity>()
-            where TEntity : class, IHasId<int>;
+        IContextBuilder<TContext> AddEntity<TEntity>() where TEntity : class;
 
         /// <summary>
-        /// Добавление сущности вместе с описанием
+        /// Register entity with type configuration and repository in IoC container
         /// </summary>
-        IContextBuilder<TContext> AddEntity<TEntity, TConfiguration>()
-            where TConfiguration : IEntityTypeConfiguration<TEntity>, new()
-            where TEntity : class, IHasId<int>;
+        IContextBuilder<TContext> AddEntity<TEntity, TConfiguration>() where TEntity : class
+            where TConfiguration : IEntityTypeConfiguration<TEntity>, new();
     }
 }

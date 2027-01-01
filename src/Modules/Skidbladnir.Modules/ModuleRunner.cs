@@ -13,6 +13,7 @@ namespace Skidbladnir.Modules
         private readonly IServiceProvider _provider;
         private readonly IEnumerable<Module> _modules;
         private readonly ILogger<ModuleRunner> _logger;
+        private readonly List<RunnableModule> _startedModules = new();
 
         public ModuleRunner(IServiceProvider provider, IEnumerable<Module> modules, ILogger<ModuleRunner> logger)
         {
@@ -20,43 +21,47 @@ namespace Skidbladnir.Modules
             _modules = modules;
             _logger = logger;
         }
-        
-        public Task StartAsync(CancellationToken cancellationToken)
+
+        public async Task StartAsync(CancellationToken cancellationToken)
         {
-            var startedModules = new List<Task>();
+            _startedModules.Clear();
             foreach (var module in _modules.OfType<RunnableModule>())
             {
                 try
                 {
-                    var task = module.StartAsync(_provider, cancellationToken);
-                    startedModules.Add(task);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await module.StartAsync(_provider, cancellationToken).ConfigureAwait(false);
+                    _startedModules.Add(module);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception e)
                 {
                     _logger.LogError(e, "Fail to start module {Module}", module.GetType());
                 }
-
             }
-            return Task.WhenAll(startedModules);
         }
 
-        public Task StopAsync(CancellationToken cancellationToken)
+        public async Task StopAsync(CancellationToken cancellationToken)
         {
-            var stoppingModules = new List<Task>();
-            foreach (var module in _modules.OfType<RunnableModule>())
+            var modulesToStop = _startedModules.Count > 0
+                ? _startedModules.AsEnumerable().Reverse()
+                : _modules.OfType<RunnableModule>().Reverse();
+            foreach (var module in modulesToStop)
             {
                 try
                 {
-                    var task = module.StopAsync(cancellationToken);
-                    stoppingModules.Add(task);
+                    await module.StopAsync(cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception e)
                 {
-                    _logger.LogError(e, "Fail to start module {Module}", module.GetType());
+                    _logger.LogError(e, "Fail to stop module {Module}", module.GetType());
                 }
             }
 
-            return Task.WhenAll(stoppingModules);
+            _startedModules.Clear();
         }
     }
 }

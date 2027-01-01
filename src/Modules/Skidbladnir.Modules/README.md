@@ -30,7 +30,19 @@
 ### Description
 
 Implementation of a simple system of modules for dotnet applications.
-Contains the base classes of the module and the launched module, methods of integration with `Microsoft.Extensions.Hosting` and simply with`IServiceCollection`, a background service for starting "Launched modules".
+Contains the base classes of the module and the launched module, methods of integration with `Microsoft.Extensions.Hosting` and simply with `IServiceCollection`, a background service for starting "Launched modules".
+
+v3 behavior notes:
+
+- Dependencies are resolved in topological order (`DependsModules` first) and started sequentially
+  before their dependents. `StopAsync` stops modules in reverse order.
+- Cyclic module dependencies throw `ModuleInitializeException`.
+- `ModuleRunner` logs start/stop failures per module and continues with other modules.
+- `BackgroundModule` logs unhandled background exceptions and can be restarted after stopping.
+- `ScheduledModule` supports 5-field cron and 6-field cron with seconds (`CronFormat.IncludeSeconds`),
+  logs `ExecuteAsync` exceptions without killing the schedule, stops cleanly and can be restarted.
+- Direct DI registration is available for library packages; modules remain optional. See
+  [Examples](../../../docs/Examples.md) and [Migration guide](../../../docs/Migration-v2-to-v3.md#modules).
 
 Integration takes place as follows:
 
@@ -144,28 +156,30 @@ public class Program
 
 ##### Integration with IServiceCollection
 
-###### IServiceCollection of Hosting (for example ConfigureService in Startup.cs aspnet core)
+###### IServiceCollection of Hosting (for example ConfigureServices in Startup.cs ASP.NET Core)
 
-In this case, under the hood there is a host that can launch IHostedService and you do not need to launch ModuleRunner.
+In this case, under the hood there is a host that can launch `IHostedService` and you do not need to launch `ModuleRunner` manually.
 
 ```c#
 public void ConfigureServices(IServiceCollection services)
 {
-    services.UseSkidbladnirModules<StartupModule>();
+    services.AddSkidbladnirModules<StartupModule>();
 }
 ```
 
 ###### IServiceCollection used in console application without Host
 
-In this case, there is no host to run the ModuleRunner, so it will need to be started manually
+In this case, there is no host to run the `ModuleRunner`, so it will need to be started manually:
 
 ```c#
 public static async Task Main(string[] args)
-    {
-        var services = new ServiceCollection();
-        services.AddLogging(b => b.AddConsole());
-        services.UseSkidbladnirModules<StartupModule>();
-        var provider = services.BuildServiceProvider();
-        await provider.StartModules();
-    }
+{
+    var services = new ServiceCollection();
+    services.AddLogging(b => b.AddConsole());
+    services.AddSkidbladnirModules<StartupModule>();
+    var provider = services.BuildServiceProvider();
+    await provider.StartModules();
+    // ...
+    await provider.StopModules();
+}
 ```

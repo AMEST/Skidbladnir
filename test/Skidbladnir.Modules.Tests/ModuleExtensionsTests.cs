@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using FakeItEasy;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -33,8 +32,8 @@ namespace Skidbladnir.Modules.Tests
 
             serviceCollection.AddSkidbladnirModules<FirstModule>();
 
-            Assert.True(collection.Any(s => s.ImplementationType == typeof(ModuleWithRegistration) && s.Lifetime == ServiceLifetime.Singleton ));
-            Assert.True(collection.Any(s => s.ImplementationType == typeof(ModuleExtensionsTests) && s.Lifetime == ServiceLifetime.Scoped ));
+            Assert.Contains(collection, s => s.ImplementationType == typeof(ModuleWithRegistration) && s.Lifetime == ServiceLifetime.Singleton);
+            Assert.Contains(collection, s => s.ImplementationType == typeof(ModuleExtensionsTests) && s.Lifetime == ServiceLifetime.Scoped);
         }
     }
 
