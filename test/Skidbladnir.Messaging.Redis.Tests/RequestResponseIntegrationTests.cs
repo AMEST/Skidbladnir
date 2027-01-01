@@ -97,6 +97,82 @@ namespace Skidbladnir.Messaging.Redis.Tests
             }
         }
 
+        [Fact]
+        public async Task ConcurrentRequestsReceiveTheirOwnResponses()
+        {
+            var configuration = CreateConfiguration();
+            using var handlerHost = new HostBuilder()
+                .ConfigureServices(services =>
+                    services.AddRedisBus(configuration)
+                        .AddRequestHandler<SlowEchoRequest, EchoResponse, SlowEchoHandler>())
+                .Build();
+            using var requesterHost = CreateRequesterHost(configuration);
+            using var timeout = CreateTimeout();
+            await handlerHost.StartAsync(timeout.Token);
+            await requesterHost.StartAsync(timeout.Token);
+            try
+            {
+                var handler = handlerHost.Services.GetRequiredService<SlowEchoHandler>();
+                var sender = requesterHost.Services.GetRequiredService<IRequestSender>();
+
+                var first = sender.SendRequestAsync<SlowEchoRequest, EchoResponse>(
+                    new SlowEchoRequest { Value = "first", DelayMs = 100 },
+                    configuration.VirtualHost, timeout.Token);
+                var second = sender.SendRequestAsync<SlowEchoRequest, EchoResponse>(
+                    new SlowEchoRequest { Value = "second", DelayMs = 10 },
+                    configuration.VirtualHost, timeout.Token);
+
+                var responses = await Task.WhenAll(first, second);
+
+                Assert.Equal("Echo:first", responses[0].Value);
+                Assert.Equal("Echo:second", responses[1].Value);
+                Assert.Equal(2, handler.Calls);
+            }
+            finally
+            {
+                await requesterHost.StopAsync(CancellationToken.None);
+                await handlerHost.StopAsync(CancellationToken.None);
+            }
+        }
+
+        [Fact]
+        public async Task StoppingHandlerHostRequeuesInFlightRequestForRestart()
+        {
+            var configuration = CreateConfiguration();
+            var requesterServices = new ServiceCollection();
+            requesterServices.AddRedisBus(configuration);
+            using var requesterProvider = requesterServices.BuildServiceProvider();
+            var handlerServices = new ServiceCollection();
+            handlerServices.AddRedisBus(configuration)
+                .AddRequestHandler<BlockingRequest, EchoResponse, BlockingRequestHandler>();
+            using var handlerProvider = handlerServices.BuildServiceProvider();
+            using var timeout = CreateTimeout();
+            await requesterProvider.StartRedisBus();
+            await handlerProvider.StartRedisBus();
+            try
+            {
+                var handler = handlerProvider.GetRequiredService<BlockingRequestHandler>();
+                var sender = requesterProvider.GetRequiredService<IRequestSender>();
+
+                var requestTask = sender.SendRequestAsync<BlockingRequest, EchoResponse>(
+                    new BlockingRequest { Value = "requeue" }, configuration.VirtualHost, timeout.Token);
+                await handler.Entered.Task.WaitAsync(timeout.Token);
+
+                await handlerProvider.StopRedisBus();
+                await handler.Canceled.Task.WaitAsync(timeout.Token);
+                await handlerProvider.StartRedisBus();
+
+                var response = await requestTask.WaitAsync(timeout.Token);
+                Assert.Equal("Echo:requeue", response.Value);
+                Assert.Equal(2, handler.Calls);
+            }
+            finally
+            {
+                await handlerProvider.StopRedisBus();
+                await requesterProvider.StopRedisBus();
+            }
+        }
+
         private static IHost CreateHandlerHost(RedisBusModuleConfiguration configuration, bool useModules)
         {
             if (useModules)

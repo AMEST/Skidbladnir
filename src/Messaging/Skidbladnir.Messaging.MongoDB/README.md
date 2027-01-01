@@ -56,10 +56,18 @@ Bus configuration in appsettings.json:
 {
   "MongoDbBus": {
     "ConnectionString": "mongodb://localhost:27017/testapp",
-    "VirtualHost": "testapp"
+    "VirtualHost": "testapp",
+    "UseFullTypeNameRouting": false,
+    "RequestPollInterval": "00:00:00.100",
+    "RequestReplyTtl": "00:05:00",
+    "RequestDocumentTtl": "1.00:00:00"
   }
 }
 ```
+
+`UseFullTypeNameRouting` defaults to `false` (route by short type name) and must be enabled on all
+producers and consumers sharing a virtual host. `RequestPollInterval` defaults to 100 ms,
+`RequestReplyTtl` to 5 minutes and `RequestDocumentTtl` to 24 hours.
 
 #### Via modular system
 

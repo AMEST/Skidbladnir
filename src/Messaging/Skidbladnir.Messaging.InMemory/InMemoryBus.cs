@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -24,7 +25,7 @@ namespace Skidbladnir.Messaging.InMemory
         private readonly List<Task> _eventWorkers = new();
         private readonly ConcurrentDictionary<string, Channel<string>> _commandQueues =
             new(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, Channel<string>> _requestQueues =
+        private readonly ConcurrentDictionary<string, RequestQueue> _requestQueues =
             new(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, PendingRequest> _pendingRequests =
             new(StringComparer.Ordinal);
@@ -39,7 +40,7 @@ namespace Skidbladnir.Messaging.InMemory
         public Task PublishAsync(Type messageType, object message)
         {
             var payload = JsonSerializer.Serialize(message);
-            var eventKey = GetEventKey(_configuration.VirtualHost, messageType.Name);
+            var eventKey = GetEventKey(_configuration.VirtualHost, GetMessageTypeName(messageType));
 
             List<EventSubscription> targets;
             lock (_subscriptionLock)
@@ -78,6 +79,10 @@ namespace Skidbladnir.Messaging.InMemory
             if (_disposed)
                 throw new ObjectDisposedException(nameof(InMemoryBus));
 
+            var requestType = typeof(TRequest).Name;
+            using var activity = MessagingDiagnostics.StartRequestSendActivity("inmemory", requestType);
+            MessagingDiagnostics.RecordRequestSent("inmemory", requestType);
+
             var requestId = Guid.NewGuid().ToString("N");
             var pending = new PendingRequest();
             _pendingRequests[requestId] = pending;
@@ -85,15 +90,16 @@ namespace Skidbladnir.Messaging.InMemory
             var envelope = new RequestEnvelope
             {
                 RequestId = requestId,
-                RequestType = typeof(TRequest).Name,
+                RequestType = GetMessageTypeName(typeof(TRequest)),
                 Payload = JsonSerializer.Serialize(request)
             };
+            var envelopeJson = JsonSerializer.Serialize(envelope);
+            var requestQueueName = GetRequestQueueName(typeof(TRequest), virtualHost);
 
             try
             {
-                var queue = GetOrCreateRequestQueue(GetRequestQueueName(typeof(TRequest), virtualHost));
-                await queue.Writer.WriteAsync(JsonSerializer.Serialize(envelope), cancellationToken)
-                    .ConfigureAwait(false);
+                var queue = GetOrCreateRequestQueue(requestQueueName);
+                queue.Enqueue(new RequestQueueItem(requestId, envelopeJson));
 
                 var response = await pending.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
                 if (response.IsError)
@@ -102,7 +108,23 @@ namespace Skidbladnir.Messaging.InMemory
                         response.ErrorMessage ?? "Request handler failed");
                 }
 
-                return JsonSerializer.Deserialize<TResponse>(response.Payload);
+                var result = JsonSerializer.Deserialize<TResponse>(response.Payload);
+                MessagingDiagnostics.RecordRequestCompleted("inmemory", requestType);
+                activity?.SetStatus(ActivityStatusCode.Ok);
+                return result;
+            }
+            catch (OperationCanceledException)
+            {
+                MessagingDiagnostics.RecordRequestCancelled("inmemory", requestType);
+                activity?.SetStatus(ActivityStatusCode.Error, "Cancelled");
+                GetOrCreateRequestQueue(requestQueueName).TryRemove(requestId);
+                throw;
+            }
+            catch (Exception exception)
+            {
+                MessagingDiagnostics.RecordRequestFailed("inmemory", requestType);
+                activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
+                throw;
             }
             finally
             {
@@ -113,7 +135,7 @@ namespace Skidbladnir.Messaging.InMemory
         public Task Subscribe(IInMemoryConsumer consumer, CancellationToken cancellationToken = default)
         {
             var messageType = consumer.GetMessageType();
-            var eventKey = GetEventKey(_configuration.VirtualHost, messageType.Name);
+            var eventKey = GetEventKey(_configuration.VirtualHost, GetMessageTypeName(messageType));
             var subscription = new EventSubscription(consumer, eventKey, Channel.CreateUnbounded<string>());
 
             var worker = ProcessEvents(subscription, cancellationToken);
@@ -197,6 +219,7 @@ namespace Skidbladnir.Messaging.InMemory
                 _eventWorkers.Clear();
             }
 
+            _requestQueues.Clear();
             FailPendingRequests();
         }
 
@@ -278,58 +301,60 @@ namespace Skidbladnir.Messaging.InMemory
             var consumer = consumers.Single();
             var queueName = GetRequestQueueName(consumers.Key, _configuration.VirtualHost);
             var queue = GetOrCreateRequestQueue(queueName);
+            var requestType = GetMessageTypeName(consumers.Key);
 
             try
             {
                 while (!stoppingToken.IsCancellationRequested)
                 {
-                    while (!stoppingToken.IsCancellationRequested && queue.Reader.TryRead(out var requestJson))
+                    var item = await queue.DequeueAsync(stoppingToken).ConfigureAwait(false);
+                    RequestEnvelope envelope;
+                    try
                     {
-                        RequestEnvelope envelope;
-                        try
-                        {
-                            envelope = JsonSerializer.Deserialize<RequestEnvelope>(requestJson);
-                        }
-                        catch (Exception exception)
-                        {
-                            _logger.LogError(exception, "Failed to deserialize request for {RequestType}",
-                                consumers.Key);
-                            continue;
-                        }
-
-                        if (envelope == null)
-                            continue;
-
-                        try
-                        {
-                            var responsePayload = await consumer.HandleAsync(envelope.Payload, stoppingToken);
-                            CompleteRequest(new ResponseEnvelope
-                            {
-                                RequestId = envelope.RequestId,
-                                Payload = responsePayload
-                            });
-                        }
-                        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                        {
-                            // Keep the request for the next start, as commands do.
-                            queue.Writer.TryWrite(requestJson);
-                            return;
-                        }
-                        catch (Exception exception)
-                        {
-                            CompleteRequest(new ResponseEnvelope
-                            {
-                                RequestId = envelope.RequestId,
-                                ErrorType = exception.GetType().FullName,
-                                ErrorMessage = exception.Message
-                            });
-                        }
+                        envelope = JsonSerializer.Deserialize<RequestEnvelope>(item.EnvelopeJson);
+                    }
+                    catch (Exception exception)
+                    {
+                        _logger.LogError(exception, "Failed to deserialize request for {RequestType}",
+                            consumers.Key);
+                        continue;
                     }
 
-                    if (stoppingToken.IsCancellationRequested)
-                        break;
+                    if (envelope == null)
+                        continue;
 
-                    await queue.Reader.WaitToReadAsync(stoppingToken);
+                    using var activity = MessagingDiagnostics.StartRequestHandleActivity("inmemory", requestType);
+                    try
+                    {
+                        var responsePayload = await consumer.HandleAsync(envelope.Payload, stoppingToken)
+                            .ConfigureAwait(false);
+                        MessagingDiagnostics.RecordRequestHandled("inmemory", requestType, "success");
+                        activity?.SetStatus(ActivityStatusCode.Ok);
+                        CompleteRequest(new ResponseEnvelope
+                        {
+                            RequestId = envelope.RequestId,
+                            Payload = responsePayload
+                        });
+                    }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                    {
+                        MessagingDiagnostics.RecordRequestHandled("inmemory", requestType, "cancelled");
+                        activity?.SetStatus(ActivityStatusCode.Error, "Cancelled");
+                        // Keep the request for the next start, as commands do.
+                        queue.RequeueFirst(item);
+                        return;
+                    }
+                    catch (Exception exception)
+                    {
+                        MessagingDiagnostics.RecordRequestHandled("inmemory", requestType, "error");
+                        activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
+                        CompleteRequest(new ResponseEnvelope
+                        {
+                            RequestId = envelope.RequestId,
+                            ErrorType = exception.GetType().FullName,
+                            ErrorMessage = exception.Message
+                        });
+                    }
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -348,21 +373,26 @@ namespace Skidbladnir.Messaging.InMemory
             return _commandQueues.GetOrAdd(queueName, _ => Channel.CreateUnbounded<string>());
         }
 
-        private Channel<string> GetOrCreateRequestQueue(string queueName)
+        private RequestQueue GetOrCreateRequestQueue(string queueName)
         {
-            return _requestQueues.GetOrAdd(queueName, _ => Channel.CreateUnbounded<string>());
+            return _requestQueues.GetOrAdd(queueName, _ => new RequestQueue());
+        }
+
+        private string GetMessageTypeName(Type messageType)
+        {
+            return _configuration.UseFullTypeNameRouting ? messageType.FullName : messageType.Name;
         }
 
         private string GetCommandQueueName(Type messageType, string virtualHost)
         {
             var queueVirtualHost = string.IsNullOrEmpty(virtualHost) ? _configuration.VirtualHost : virtualHost;
-            return string.Format(CommandQueueTemplate, queueVirtualHost, messageType.Name);
+            return string.Format(CommandQueueTemplate, queueVirtualHost, GetMessageTypeName(messageType));
         }
 
         private string GetRequestQueueName(Type requestType, string virtualHost)
         {
             var queueVirtualHost = string.IsNullOrEmpty(virtualHost) ? _configuration.VirtualHost : virtualHost;
-            return string.Format(RequestQueueTemplate, queueVirtualHost, requestType.Name);
+            return string.Format(RequestQueueTemplate, queueVirtualHost, GetMessageTypeName(requestType));
         }
 
         private static string GetEventKey(string virtualHost, string messageTypeName)
@@ -374,6 +404,91 @@ namespace Skidbladnir.Messaging.InMemory
         {
             public TaskCompletionSource<ResponseEnvelope> Completion { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        private sealed class RequestQueueItem
+        {
+            public RequestQueueItem(string requestId, string envelopeJson)
+            {
+                RequestId = requestId;
+                EnvelopeJson = envelopeJson;
+            }
+
+            public string RequestId { get; }
+
+            public string EnvelopeJson { get; }
+        }
+
+        private sealed class RequestQueue
+        {
+            private readonly object _lock = new();
+            private readonly LinkedList<RequestQueueItem> _items = new();
+            private TaskCompletionSource<bool> _signal;
+
+            public void Enqueue(RequestQueueItem item)
+            {
+                TaskCompletionSource<bool> signal;
+                lock (_lock)
+                {
+                    _items.AddLast(item);
+                    signal = _signal;
+                    _signal = null;
+                }
+
+                signal?.TrySetResult(true);
+            }
+
+            public void RequeueFirst(RequestQueueItem item)
+            {
+                TaskCompletionSource<bool> signal;
+                lock (_lock)
+                {
+                    _items.AddFirst(item);
+                    signal = _signal;
+                    _signal = null;
+                }
+
+                signal?.TrySetResult(true);
+            }
+
+            public bool TryRemove(string requestId)
+            {
+                lock (_lock)
+                {
+                    for (var node = _items.First; node != null; node = node.Next)
+                    {
+                        if (node.Value.RequestId != requestId)
+                            continue;
+
+                        _items.Remove(node);
+                        return true;
+                    }
+
+                    return false;
+                }
+            }
+
+            public async Task<RequestQueueItem> DequeueAsync(CancellationToken cancellationToken)
+            {
+                while (true)
+                {
+                    Task waitTask;
+                    lock (_lock)
+                    {
+                        if (_items.First != null)
+                        {
+                            var item = _items.First.Value;
+                            _items.RemoveFirst();
+                            return item;
+                        }
+
+                        _signal ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        waitTask = _signal.Task;
+                    }
+
+                    await waitTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
         }
 
         private sealed class EventSubscription

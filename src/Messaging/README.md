@@ -107,6 +107,27 @@ Do not register both paths for the same bus: the direct `Add...Bus` registers an
 while the module path is started by `ModuleRunner`. Without a host, call `StartRedisBus` /
 `StopRedisBus` (or the MongoDB/InMemory equivalents) manually.
 
+### Configuration, routing and diagnostics
+
+All bus configurations expose `UseFullTypeNameRouting` (default `false`). By default messages are
+routed by the short `Type.Name` to preserve v2/v3 compatibility. Enable full type names when
+different namespaces can contain types with the same short name; enable it on every producer and
+consumer sharing the same virtual host because it changes Redis keys, MongoDB routing fields and
+InMemory queue names.
+
+Request/Response timing can be tuned per transport without changing the API:
+
+| Setting | Default | Transports | Purpose |
+| --- | --- | --- | --- |
+| `RequestPollInterval` | 100 ms | Redis, MongoDB | Poll interval for replies/requests |
+| `RequestReplyTtl` | 5 minutes | Redis, MongoDB | Expiry of stored replies |
+| `RequestDocumentTtl` | 24 hours | MongoDB | Expiry of unhandled request documents |
+
+Request/Response emits OpenTelemetry-compatible diagnostics under the `Skidbladnir.Messaging`
+source/meter name: activities `messaging.request.send` and `messaging.request.handle`, and counters
+`skidbladnir.messaging.requests.sent`, `...completed`, `...failed`, `...cancelled` and `...handled`
+with `messaging.transport`, `messaging.request_type` and (`handled` only) `messaging.outcome` tags.
+
 ### Implementation
 
 * [Messaging.Redis](Skidbladnir.Messaging.Redis/README.md) - Redis implementation of Pub/Sub, Send/Receive and Request/Response

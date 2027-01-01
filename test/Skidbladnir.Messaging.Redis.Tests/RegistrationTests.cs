@@ -72,5 +72,34 @@ namespace Skidbladnir.Messaging.Redis.Tests
             Assert.Throws<InvalidOperationException>(() =>
                 builder.AddRequestHandler<EchoRequest, EchoResponse, OtherEchoHandler>());
         }
+
+        [Fact]
+        public async Task DuplicateRequestHandlerInSeparateRegistrationsFailsOnStart()
+        {
+            var services = new ServiceCollection();
+            services.AddRedisBus(new RedisBusModuleConfiguration { ConnectionString = "localhost:1" });
+            services.ConfigureConsumers().AddRequestHandler<EchoRequest, EchoResponse, EchoHandler>();
+            services.ConfigureConsumers().AddRequestHandler<EchoRequest, EchoResponse, OtherEchoHandler>();
+            using var provider = services.BuildServiceProvider();
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => provider.StartRedisBus());
+        }
+
+        [Fact]
+        public void AddRedisBusRejectsNonPositiveRequestTimings()
+        {
+            var services = new ServiceCollection();
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => services.AddRedisBus(new RedisBusModuleConfiguration
+            {
+                ConnectionString = "localhost:1",
+                RequestPollInterval = System.TimeSpan.Zero
+            }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => services.AddRedisBus(new RedisBusModuleConfiguration
+            {
+                ConnectionString = "localhost:1",
+                RequestReplyTtl = System.TimeSpan.Zero
+            }));
+        }
     }
 }

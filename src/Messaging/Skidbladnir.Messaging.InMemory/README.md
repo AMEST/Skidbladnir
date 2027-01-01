@@ -121,7 +121,11 @@ processing.
 ```json
 {
   "InMemoryBus": {
-    "VirtualHost": "testapp"
+    "VirtualHost": "testapp",
+    "UseFullTypeNameRouting": false
   }
 }
 ```
+
+`UseFullTypeNameRouting` defaults to `false` (route by short type name). Enable it on every bus
+instance that must exchange messages with types whose short names collide across namespaces.

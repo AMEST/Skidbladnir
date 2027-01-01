@@ -100,6 +100,84 @@ namespace Skidbladnir.Messaging.MongoDB.Tests
             }
         }
 
+        [Fact]
+        public async Task ConcurrentRequestsReceiveTheirOwnResponses()
+        {
+            var configuration = CreateConfiguration();
+            using var handlerHost = new HostBuilder()
+                .ConfigureServices(services =>
+                    services.AddMongoDbBus(configuration)
+                        .AddRequestHandler<SlowEchoRequest, EchoResponse, SlowEchoHandler>())
+                .Build();
+            using var requesterHost = CreateRequesterHost(configuration);
+            using var timeout = CreateTimeout();
+            await handlerHost.StartAsync(timeout.Token);
+            await requesterHost.StartAsync(timeout.Token);
+            try
+            {
+                var handler = handlerHost.Services.GetRequiredService<SlowEchoHandler>();
+                var sender = requesterHost.Services.GetRequiredService<IRequestSender>();
+
+                var first = sender.SendRequestAsync<SlowEchoRequest, EchoResponse>(
+                    new SlowEchoRequest { Value = "first", DelayMs = 100 },
+                    configuration.VirtualHost, timeout.Token);
+                var second = sender.SendRequestAsync<SlowEchoRequest, EchoResponse>(
+                    new SlowEchoRequest { Value = "second", DelayMs = 10 },
+                    configuration.VirtualHost, timeout.Token);
+
+                var responses = await Task.WhenAll(first, second);
+
+                Assert.Equal("Echo:first", responses[0].Value);
+                Assert.Equal("Echo:second", responses[1].Value);
+                Assert.Equal(2, handler.Calls);
+            }
+            finally
+            {
+                await requesterHost.StopAsync(CancellationToken.None);
+                await handlerHost.StopAsync(CancellationToken.None);
+                await DropDatabaseAsync(configuration);
+            }
+        }
+
+        [Fact]
+        public async Task StoppingHandlerHostRequeuesInFlightRequestForRestart()
+        {
+            var configuration = CreateConfiguration();
+            var requesterServices = new ServiceCollection();
+            requesterServices.AddMongoDbBus(configuration);
+            using var requesterProvider = requesterServices.BuildServiceProvider();
+            var handlerServices = new ServiceCollection();
+            handlerServices.AddMongoDbBus(configuration)
+                .AddRequestHandler<BlockingRequest, EchoResponse, BlockingRequestHandler>();
+            using var handlerProvider = handlerServices.BuildServiceProvider();
+            using var timeout = CreateTimeout();
+            await requesterProvider.StartMongoDbBus();
+            await handlerProvider.StartMongoDbBus();
+            try
+            {
+                var handler = handlerProvider.GetRequiredService<BlockingRequestHandler>();
+                var sender = requesterProvider.GetRequiredService<IRequestSender>();
+
+                var requestTask = sender.SendRequestAsync<BlockingRequest, EchoResponse>(
+                    new BlockingRequest { Value = "requeue" }, configuration.VirtualHost, timeout.Token);
+                await handler.Entered.Task.WaitAsync(timeout.Token);
+
+                await handlerProvider.StopMongoDbBus();
+                await handler.Canceled.Task.WaitAsync(timeout.Token);
+                await handlerProvider.StartMongoDbBus();
+
+                var response = await requestTask.WaitAsync(timeout.Token);
+                Assert.Equal("Echo:requeue", response.Value);
+                Assert.Equal(2, handler.Calls);
+            }
+            finally
+            {
+                await handlerProvider.StopMongoDbBus();
+                await requesterProvider.StopMongoDbBus();
+                await DropDatabaseAsync(configuration);
+            }
+        }
+
         private static IHost CreateHandlerHost(MongoDbBusModuleConfiguration configuration, bool useModules)
         {
             if (useModules)

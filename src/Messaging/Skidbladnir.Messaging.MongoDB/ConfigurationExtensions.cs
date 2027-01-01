@@ -16,6 +16,15 @@ namespace Skidbladnir.Messaging.MongoDB
             ArgumentNullException.ThrowIfNull(configuration);
             if (string.IsNullOrWhiteSpace(configuration.ConnectionString))
                 throw new ArgumentException("A MongoDB connection string is required.", nameof(configuration));
+            if (configuration.RequestPollInterval <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(configuration),
+                    "RequestPollInterval must be positive.");
+            if (configuration.RequestReplyTtl <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(configuration),
+                    "RequestReplyTtl must be positive.");
+            if (configuration.RequestDocumentTtl <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(configuration),
+                    "RequestDocumentTtl must be positive.");
 
             services.TryAddSingleton<MongoDbBusModuleConfiguration>(configuration);
             services.AddMongoDbBusServices();

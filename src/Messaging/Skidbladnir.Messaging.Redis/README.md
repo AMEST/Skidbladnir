@@ -60,10 +60,17 @@ Bus configuration in appsettings.json
 {
   "RedisBus": {
     "ConnectionString": "localhost",
-    "VirtualHost": "testapp"
+    "VirtualHost": "testapp",
+    "UseFullTypeNameRouting": false,
+    "RequestPollInterval": "00:00:00.100",
+    "RequestReplyTtl": "00:05:00"
   } 
 }
 ```
+
+`UseFullTypeNameRouting` defaults to `false` (route by short type name) and must be enabled on all
+producers and consumers sharing a virtual host. `RequestPollInterval` defaults to 100 ms and
+`RequestReplyTtl` to 5 minutes.
 
 Register the bus directly in a .NET host or through Skidbladnir.Modules.
 

@@ -166,6 +166,36 @@ namespace Skidbladnir.Messaging.InMemory.Tests
         }
 
         [Fact]
+        public async Task CancelledQueuedRequestIsRemovedAndNotHandledOnStart()
+        {
+            var configuration = CreateConfiguration();
+            var services = new ServiceCollection();
+            services.AddInMemoryBus(configuration)
+                .AddRequestHandler<EchoRequest, EchoResponse, EchoHandler>();
+            using var provider = services.BuildServiceProvider();
+            using var timeout = CreateTimeout();
+            var sender = provider.GetRequiredService<IRequestSender>();
+            var handler = provider.GetRequiredService<EchoHandler>();
+            using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+            requestTimeout.CancelAfter(TimeSpan.FromMilliseconds(100));
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                sender.SendRequestAsync<EchoRequest, EchoResponse>(
+                    new EchoRequest { Value = "cancelled" }, configuration.VirtualHost, requestTimeout.Token));
+
+            await provider.StartInMemoryBus();
+            try
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(200), timeout.Token);
+                Assert.Equal(0, handler.Calls);
+            }
+            finally
+            {
+                await provider.StopInMemoryBus();
+            }
+        }
+
+        [Fact]
         public async Task DisposingBusFailsPendingRequests()
         {
             var configuration = CreateConfiguration();

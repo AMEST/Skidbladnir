@@ -80,5 +80,42 @@ namespace Skidbladnir.Messaging.MongoDB.Tests
             Assert.Throws<InvalidOperationException>(() =>
                 builder.AddRequestHandler<EchoRequest, EchoResponse, OtherEchoHandler>());
         }
+
+        [Fact]
+        public async Task DuplicateRequestHandlerInSeparateRegistrationsFailsOnStart()
+        {
+            var services = new ServiceCollection();
+            services.AddMongoDbBus(new MongoDbBusModuleConfiguration
+            {
+                ConnectionString = "mongodb://localhost:1/messaging"
+            });
+            services.ConfigureConsumers().AddRequestHandler<EchoRequest, EchoResponse, EchoHandler>();
+            services.ConfigureConsumers().AddRequestHandler<EchoRequest, EchoResponse, OtherEchoHandler>();
+            using var provider = services.BuildServiceProvider();
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => provider.StartMongoDbBus());
+        }
+
+        [Fact]
+        public void AddMongoDbBusRejectsNonPositiveRequestTimings()
+        {
+            var services = new ServiceCollection();
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => services.AddMongoDbBus(new MongoDbBusModuleConfiguration
+            {
+                ConnectionString = "mongodb://localhost:1/messaging",
+                RequestPollInterval = System.TimeSpan.Zero
+            }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => services.AddMongoDbBus(new MongoDbBusModuleConfiguration
+            {
+                ConnectionString = "mongodb://localhost:1/messaging",
+                RequestReplyTtl = System.TimeSpan.Zero
+            }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => services.AddMongoDbBus(new MongoDbBusModuleConfiguration
+            {
+                ConnectionString = "mongodb://localhost:1/messaging",
+                RequestDocumentTtl = System.TimeSpan.Zero
+            }));
+        }
     }
 }

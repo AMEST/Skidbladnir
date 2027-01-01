@@ -40,6 +40,9 @@ Skidbladnir 3 is a breaking release targeting **.NET 10** and **MongoDB Server 4
   queues per request type, unique reply correlation, single handler per request type per process,
   cancellation-token-only waiting (callers use `CancelAfter` for a deadline), remote error
   propagation and stop/restart requeue behavior.
+- Messaging configuration and diagnostics: opt-in `UseFullTypeNameRouting` (default short-name
+  routing remains compatible), configurable Request/Response poll interval and reply/request TTLs,
+  and OpenTelemetry-compatible `Skidbladnir.Messaging` activities and counters.
 - Expanded XML documentation and README explanations comparing Pub/Sub events, Send/Receive
   commands and Request/Response, including when to choose each model.
 - Direct DI registration for Caching, Data Protection, Messaging and Locking packages, while
