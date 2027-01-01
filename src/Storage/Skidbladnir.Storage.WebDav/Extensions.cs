@@ -38,12 +38,15 @@ namespace Skidbladnir.Storage.WebDav
 
         internal static string GetPathWithoutFileName(this string path)
         {
-            var splitedPath = path.Split(Path.DirectorySeparatorChar);
-            if (splitedPath.Length <= 0)
+            if (string.IsNullOrEmpty(path))
                 return path;
 
-            return string.Join(Path.DirectorySeparatorChar.ToString(),
-                splitedPath.Take(splitedPath.Length - 1).ToArray());
+            var normalized = path.Replace('\\', '/');
+            var lastSlash = normalized.LastIndexOf('/');
+            if (lastSlash < 0)
+                return string.Empty;
+
+            return normalized.Substring(0, lastSlash);
         }
 
         internal static FileInfo ToFileInfo(this WebDavResource resource, string pathToFile)

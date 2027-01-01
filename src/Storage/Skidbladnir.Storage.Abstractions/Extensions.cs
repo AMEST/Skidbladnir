@@ -14,8 +14,13 @@ namespace Skidbladnir.Storage.Abstractions
             if (string.IsNullOrEmpty(path))
                 return path;
 
+            var normalizedPath = path.Replace('\\', '/');
+            // Remove Windows drive prefix (e.g. "C:") so absolute Windows paths don't bypass the root check.
+            if (normalizedPath.Length >= 2 && char.IsLetter(normalizedPath[0]) && normalizedPath[1] == ':')
+                normalizedPath = normalizedPath.Substring(2);
+
             var segments = new Stack<string>();
-            foreach (var segment in path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries))
+            foreach (var segment in normalizedPath.Split('/', StringSplitOptions.RemoveEmptyEntries))
             {
                 if (segment == ".")
                     continue;
