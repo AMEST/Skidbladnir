@@ -4,7 +4,7 @@ All notable changes to Skidbladnir are documented in this file. The format follo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning
 with MinVer.
 
-## [3.0.0] — Unreleased
+## [3.0.0]
 
 Skidbladnir 3 is a breaking release targeting **.NET 10** and **MongoDB Server 4.4+**.
 
